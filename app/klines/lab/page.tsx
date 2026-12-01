@@ -13,6 +13,7 @@ import {
 } from "@phosphor-icons/react";
 import type { CsvFileInfo } from "@/app/api/dataShowUI/route";
 import { Button } from "@/components/ui/button";
+import { Sheet } from "@/components/ui/sheet";
 import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
@@ -22,12 +23,14 @@ import {
   CATEGORY_LABELS, DEFAULT_CONFIG, HTF_INTERVALS, HTF_LABELS, HTF_MINUTES, SOURCE_LABELS,
   type BacktestConfig, type Category, type HtfInterval, type Params, type Source, type StopRule,
 } from "@/lib/engine/types";
-import { requestOpenSetup } from "@/lib/saved/strategies";
+import { listSaved, onSavedChange, requestOpenSetup, setupKey } from "@/lib/saved/strategies";
 import { INTERVAL_MINUTES, type Interval } from "@/lib/types/kline";
+import { setupId } from "../lib/backtest-load";
 import { fmtDate, fmtDays } from "../lib/format";
 import { KEEP_BARS_KEY, listStoredBars, MAX_STORED_BARS, type StoredBarsMeta } from "../lib/kline-store";
 import { SYMBOL_CATEGORIES } from "../lib/symbols";
 import { useLocalState } from "../lib/use-local-state";
+import { BacktestView } from "../ui/backtest-view";
 import { IndicatorList } from "../ui/indicator-info";
 import { IndicatorPicker } from "../ui/indicator-picker";
 import { inScope, type RankScope } from "../lib/scope";
@@ -37,9 +40,10 @@ import {
   type LabPlan, type LabSpeed,
 } from "./lib/plan";
 import { summarize } from "./lib/results";
+import { rowSetup, saveRow, type RowRef } from "./lib/setup";
 import { forgetLabRun, getLabServerState, getLabState, resumeLabRun, startLabRun, stopLabRun, subscribeLab, type LabProgress } from "./lib/runner";
 import { deleteRun, getDatasetRows, getRows, listRuns, type LabRow, type LabRun } from "./lib/store";
-import { Chip, fmtCompact, fmtDur, Label, nameOf, Step } from "./ui/parts";
+import { Chip, filterLabel, fmtCompact, fmtDur, Label, nameOf, Step } from "./ui/parts";
 import { ResultsView } from "./ui/results";
 
 const TOP = SYMBOL_CATEGORIES[0].coins.map((c) => `${c}USDT`);
@@ -136,6 +140,13 @@ export default function LabPage() {
   const [rows, setRows] = useState<{ id: string; map: Map<string, LabRow[]> } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  /** Backtest whose chart + summary is open */
+  const [viewing, setViewing] = useState<RowRef | null>(null);
+  /** `setupKey` of everything on /saved — to mark the rows that are saved */
+  const [savedKeys, setSavedKeys] = useState<Set<string>>(() => new Set());
+  const [saving, setSaving] = useState<{ done: number; total: number; label: string } | null>(null);
+  const [saveNote, setSaveNote] = useState<{ saved: number; failed: number; first?: string } | null>(null);
+  const saveCtrl = useRef<AbortController | null>(null);
   const [now] = useState(() => Date.now());
   const resultsRef = useRef<HTMLDivElement>(null);
 
@@ -289,19 +300,54 @@ export default function LabPage() {
     reload();
   };
 
+  // ─── One backtest of the run: view it, save it, open it on the chart page ──
+  const refreshSaved = useCallback(() => {
+    listSaved().then((list) => setSavedKeys(new Set(list.map((x) => setupKey(x))))).catch(() => { /* no local database — saving reports the error */ });
+  }, []);
+  useEffect(() => {
+    refreshSaved();
+    return onSavedChange(refreshSaved);
+  }, [refreshSaved]);
+  useEffect(() => () => saveCtrl.current?.abort(), []);
+
+  const viewSetup = useMemo(() => (run && viewing ? rowSetup(run, viewing) : null), [run, viewing]);
+  const isSaved = useCallback((s: string, f: string | null, key: string) => {
+    const st = run ? rowSetup(run, { s, f, key }) : null;
+    return !!st && savedKeys.has(st.savedKey);
+  }, [run, savedKeys]);
+
+  /** Save backtests of the shown run to /saved: each one is run again in full (trades + equity) and stored */
+  const saveRows = useCallback(async (refs: RowRef[]) => {
+    if (!run || !refs.length || saveCtrl.current) return;
+    const ctrl = new AbortController();
+    saveCtrl.current = ctrl;
+    setSaveNote(null);
+    let saved = 0;
+    let failed = 0;
+    let first: string | undefined;
+    for (let i = 0; i < refs.length && !ctrl.signal.aborted; i++) {
+      const st = rowSetup(run, refs[i]);
+      setSaving({ done: i, total: refs.length, label: st ? `${st.def.name} · ${st.label}` : "" });
+      try {
+        await saveRow(run, refs[i], ctrl.signal);
+        saved++;
+      } catch (err) {
+        if (ctrl.signal.aborted) break;
+        failed++;
+        first ??= err instanceof Error ? err.message : String(err);
+      }
+    }
+    saveCtrl.current = null;
+    setSaving(null);
+    setSaveNote({ saved, failed, first });
+    refreshSaved();
+  }, [run, refreshSaved]);
+
   /** Put one backtest of the run on the chart page, with the settings the run used */
-  const openOnChart = (s: string, f: string | null, key: string) => {
-    const d = run?.datasets.find((x) => x.key === key);
-    const def = getIndicator(s);
-    if (!run || !d || !def) return;
-    const [fid, ftf] = (f ?? "").split("@");
-    requestOpenSetup({
-      indicatorId: s, name: def.name, indicatorName: def.name, params: normalizeParams(def, run.params[s]),
-      config: f ? { ...run.config, htf: { enabled: true, interval: ftf as HtfInterval, indicator: fid, params: { [fid]: run.params[fid] ?? {} } } } : run.config,
-      symbol: d.symbol || undefined, interval: (d.interval || undefined) as Interval | undefined,
-      data: d.file ? { kind: "csv", file: d.file } : { kind: "range", start: d.start, end: d.end, toNow: run.window?.toNow ?? false },
-      overlays: [],
-    });
+  const openOnChart = (ref: RowRef) => {
+    const st = run ? rowSetup(run, ref) : null;
+    if (!st) return;
+    requestOpenSetup(st.open);
     router.push("/klines");
   };
   /** Open the chart page on this indicator to change its settings */
@@ -714,7 +760,10 @@ export default function LabPage() {
                 <li><b>เหรียญ × TF</b> — ตารางสี ดูทันทีว่าเหรียญ / timeframe ไหนได้ผล (เมื่อทดสอบหลายชุด)</li>
                 <li><b>ตัวกรอง</b> — ตัวกรอง + timeframe ไหนเพิ่มกำไรมากสุด (เมื่อเปิดขั้นที่ 3)</li>
               </ul>
-              <p className="text-muted-foreground">ทุกแถวกด <ChartLine size={12} className="inline align-[-2px]" /> เพื่อใช้กลยุทธ์ + ตัวกรองนั้นบนกราฟ · ทุกรอบบันทึกไว้ในเครื่อง หยุดแล้วกลับมารันต่อ หรือเปิดดูผลรอบเก่าได้</p>
+              <p className="text-muted-foreground">
+                แตะแถวของผลเพื่อดูกราฟ จุดเข้า-ออก และสรุป · กด <BookmarkSimple size={12} className="inline align-[-2px]" /> เพื่อบันทึกผลนั้นไปเทียบกันที่ “ที่บันทึกไว้” ·
+                ทุกรอบบันทึกไว้ในเครื่อง หยุดแล้วกลับมารันต่อ หรือเปิดดูผลรอบเก่าได้
+              </p>
             </section>
           )}
 
@@ -723,9 +772,71 @@ export default function LabPage() {
               {live ? "กำลังรันชุดแรก — ผลจะขึ้นเมื่อชุดข้อมูลแรกเสร็จ" : doneKeys.length ? "กำลังอ่านผลจากเครื่อง…" : "รอบนี้ยังไม่มีชุดข้อมูลที่รันเสร็จ"}
             </p>
           )}
-          {run && summary && <ResultsView key={run.id} run={run} sum={summary} onOpen={openOnChart} />}
+          {(saving || saveNote) && (
+            <div className="flex items-center gap-2 border border-primary/40 bg-primary/5 px-3 py-2 text-[11px]" role="status">
+              {saving ? (
+                <>
+                  <CircleNotch size={13} className="shrink-0 animate-spin" />
+                  <span className="min-w-0 flex-1 truncate tabular-nums">กำลังบันทึก {saving.done + 1}/{saving.total} · {saving.label}</span>
+                  <Button variant="outline" size="sm" onClick={() => saveCtrl.current?.abort()}>หยุด</Button>
+                </>
+              ) : saveNote && (
+                <>
+                  <BookmarkSimple size={13} weight="fill" className="shrink-0 text-primary" />
+                  <span className="min-w-0 flex-1">
+                    บันทึกแล้ว {saveNote.saved} ผล
+                    {saveNote.failed > 0 && <span className="text-down"> · ไม่สำเร็จ {saveNote.failed} ({saveNote.first})</span>}
+                  </span>
+                  <Link href="/saved/results" className="shrink-0 font-medium underline-offset-2 hover:underline">เปิดตารางเทียบ</Link>
+                  <button type="button" onClick={() => setSaveNote(null)} aria-label="ปิด" className="grid size-6 shrink-0 place-items-center text-muted-foreground hover:text-foreground"><X size={12} /></button>
+                </>
+              )}
+            </div>
+          )}
+          {run && summary && (
+            <ResultsView key={run.id} run={run} sum={summary} onSaveMany={(refs) => void saveRows(refs)}
+              act={{ onOpen: (s, f, key) => setViewing({ s, f, key }), onSave: (s, f, key) => void saveRows([{ s, f, key }]), isSaved, busy: !!saving }} />
+          )}
         </div>
       </main>
+
+      {/* Chart + summary of the backtest picked in the results */}
+      <Sheet
+        open={!!viewSetup}
+        onClose={() => setViewing(null)}
+        className="sm:w-[min(1120px,96vw)] max-sm:max-h-[94dvh]"
+        title={viewSetup ? <>{viewSetup.def.name} <span className="font-normal text-muted-foreground">· {viewSetup.label}</span></> : ""}
+        description={viewSetup && viewing
+          ? `${viewing.f ? `กรองด้วย ${filterLabel(viewing.f)}` : "ไม่ใช้ตัวกรอง"} · ${settingsText(viewSetup.config)}`
+          : undefined}
+      >
+        {viewSetup && viewing && run && (
+          <BacktestView
+            key={setupId(viewSetup.view)}
+            setup={viewSetup.view}
+            actions={(loaded) => {
+              const saved = savedKeys.has(viewSetup.savedKey);
+              return (
+                <>
+                  <Button size="lg" disabled={!loaded || !!saving}
+                    title={saved ? "บันทึกผลล่าสุดทับรายการเดิมใน “ที่บันทึกไว้”" : "บันทึกกลยุทธ์ ค่าที่ตั้ง และผลนี้ ไปที่ “ที่บันทึกไว้”"}
+                    onClick={() => {
+                      if (!loaded) return;
+                      saveRow(run, viewing, new AbortController().signal, loaded)
+                        .then(() => { refreshSaved(); setSaveNote({ saved: 1, failed: 0 }); })
+                        .catch((err) => setError(`บันทึกไม่สำเร็จ: ${err instanceof Error ? err.message : String(err)}`));
+                    }}>
+                    <BookmarkSimple size={14} weight={saved ? "fill" : "regular"} /> {saved ? "บันทึกแล้ว" : "บันทึกผลนี้"}
+                  </Button>
+                  <Button variant="outline" size="lg" onClick={() => openOnChart(viewing)} title="เปิดที่หน้ากราฟเพื่อปรับค่า indicator และการเทรด">
+                    <ChartLine size={14} /> ปรับค่าที่หน้ากราฟ
+                  </Button>
+                </>
+              );
+            }}
+          />
+        )}
+      </Sheet>
 
       <SymbolPicker
         key={`coins-${picker === "coins"}`}

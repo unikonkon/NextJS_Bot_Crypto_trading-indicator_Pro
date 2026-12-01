@@ -42,6 +42,8 @@ export interface SavedStrategy {
   /** Extra indicators drawn on the chart, with the params they had */
   overlays: { id: string; params: Params }[];
   result: SavedResult;
+  /** Where it was saved from (entries saved before this field existed came from the chart page) */
+  source?: "chart" | "lab";
 }
 
 /**
@@ -84,6 +86,7 @@ export function makeSaved(input: {
   overlays: { id: string; params: Params }[];
   result: BacktestResult;
   bars: Bars;
+  source?: SavedStrategy["source"];
 }): SavedStrategy {
   const { result: r, bars } = input;
   const last = bars.length - 1;
@@ -100,6 +103,7 @@ export function makeSaved(input: {
     interval: input.interval,
     data: { ...input.data },
     overlays: input.overlays.map((o) => ({ id: o.id, params: { ...o.params } })),
+    ...(input.source ? { source: input.source } : {}),
     result: {
       ...toSummary(r, 96),
       from: bars.time[start],

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CaretDown, ChartLine, Warning } from "@phosphor-icons/react";
+import { BookmarkSimple, CaretDown, ChartLine, Warning } from "@phosphor-icons/react";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 import { INTERVAL_MINUTES, type Interval } from "@/lib/types/kline";
@@ -10,7 +10,8 @@ import { baseOf, datasetLabel } from "../lib/plan";
 import { rowKey, sortStrategies, STRATEGY_SORTS, type LabSummary, type StrategySort } from "../lib/results";
 import type { LabDatasetState, LabRow, LabRun } from "../lib/store";
 import { filterLabel, Heat, nameOf, type HeatCell } from "./parts";
-import { TopList } from "./top-list";
+import type { RowRef } from "../lib/setup";
+import { TopList, type RowActions } from "./top-list";
 
 type View = "strategies" | "top" | "matrix" | "filters";
 const PAGE = 20;
@@ -27,13 +28,17 @@ function RowLine({ r }: { r: LabRow }) {
 }
 
 /**
- * Results of a run: by strategy, the ranking, by coin × timeframe, by filter. `onOpen` puts one backtest on the chart page.
+ * Results of a run: by strategy, the ranking, by coin × timeframe, by filter. Picking a backtest shows its chart + summary (`act.onOpen`).
  * A run on a single dataset is a plain ranking — the views that compare datasets are left out.
  */
-export function ResultsView({ run, sum, onOpen }: {
+export function ResultsView({ run, sum, act, onSaveMany }: {
   run: LabRun; sum: LabSummary;
-  onOpen: (s: string, f: string | null, datasetKey: string) => void;
+  /** Row actions: show the chart + summary of one backtest, save it, whether it is saved */
+  act: RowActions;
+  /** Save several backtests in one go (every dataset of one indicator) */
+  onSaveMany: (refs: RowRef[]) => void;
 }) {
+  const onOpen = act.onOpen;
   const single = run.datasets.length === 1;
   const [view, setView] = useState<View>(single ? "top" : "strategies");
   const [sort, setSort] = useState<StrategySort>("avg");
@@ -155,7 +160,21 @@ export function ResultsView({ run, sum, onOpen }: {
                       <Heat rows={grid.rows} cols={grid.cols}
                         cell={(r, c) => cellOf(r, c, (d) => { const row = rowAt(d); return row ? { ret: row.ret, note: `${row.n} ไม้${row.f ? "" : s.f ? " · ไม่กรอง" : ""}` } : null; })}
                         onPick={(r, c) => { const d = grid.at.get(`${r}|${c}`); const row = d && rowAt(d); if (d && row) onOpen(row.s, row.f, d.key); }} />
-                      <p className="flex items-center gap-1 text-[10px] text-muted-foreground"><ChartLine size={12} /> แตะช่องเพื่อเปิดเหรียญ + timeframe นั้นบนกราฟด้วยกลยุทธ์นี้</p>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                        <p className="flex min-w-0 flex-1 basis-48 items-center gap-1 text-[10px] text-muted-foreground"><ChartLine size={12} className="shrink-0" /> แตะช่องเพื่อดูกราฟ + สรุปของเหรียญ / timeframe นั้น</p>
+                        {(() => {
+                          const refs = sum.done.flatMap((d) => { const row = rowAt(d); return row ? [{ s: row.s, f: row.f, key: d.key }] : []; });
+                          const saved = refs.filter((x) => act.isSaved(x.s, x.f, x.key)).length;
+                          return (
+                            <button type="button" disabled={act.busy || refs.length === 0} onClick={() => onSaveMany(refs)}
+                              title="บันทึกผลของ indicator นี้ทุกเหรียญ / timeframe ของรอบนี้ ไปที่ “ที่บันทึกไว้”"
+                              className="inline-flex h-8 shrink-0 items-center gap-1.5 border px-2.5 text-[11px] font-medium text-muted-foreground hover:border-primary hover:text-foreground disabled:opacity-40">
+                              <BookmarkSimple size={13} weight={saved === refs.length && refs.length > 0 ? "fill" : "regular"} className={saved > 0 ? "text-primary" : undefined} />
+                              บันทึกทุกผลของ {nameOf(s.s)} ({refs.length} ชุด{saved > 0 ? ` · บันทึกแล้ว ${saved}` : ""})
+                            </button>
+                          );
+                        })()}
+                      </div>
                     </div>
                   )}
                 </li>
@@ -170,7 +189,7 @@ export function ResultsView({ run, sum, onOpen }: {
         </section>
       )}
 
-      {activeView === "top" && <TopList sum={sum} onOpen={onOpen} />}
+      {activeView === "top" && <TopList sum={sum} act={act} />}
 
       {activeView === "matrix" && (
         <section className="space-y-3 border bg-card p-3">
@@ -202,7 +221,7 @@ export function ResultsView({ run, sum, onOpen }: {
                       <RowLine r={r} />
                     </span>
                     <span className={cn("shrink-0 text-xs font-semibold tabular-nums", toneClass(r.ret))}>{fmtPct(r.ret, 1)}</span>
-                    <button type="button" onClick={() => onOpen(r.s, r.f, cellData.key)} className="h-7 shrink-0 border px-2 text-[10px] text-muted-foreground hover:text-foreground">เปิดบนกราฟ</button>
+                    <button type="button" onClick={() => onOpen(r.s, r.f, cellData.key)} className="h-7 shrink-0 border px-2 text-[10px] text-muted-foreground hover:text-foreground">ดูกราฟ</button>
                   </li>
                 ))}
               </ul>
@@ -217,7 +236,7 @@ export function ResultsView({ run, sum, onOpen }: {
         <section className="border bg-card">
           <p className="border-b px-3 py-2 text-[10px] leading-snug text-muted-foreground">
             ตัวเลขขวา = กำไรที่เปลี่ยนไปเมื่อใส่ตัวกรอง เทียบกับไม่กรองของกลยุทธ์เดียวกันบนชุดข้อมูลเดียวกัน (เฉลี่ยทุกคู่) ·
-            กด <ChartLine size={11} className="inline align-[-2px]" /> เพื่อเปิดคู่ที่ดีที่สุดของตัวกรองนั้นบนกราฟ
+            กด <ChartLine size={11} className="inline align-[-2px]" /> เพื่อดูกราฟของคู่ที่ดีที่สุดของตัวกรองนั้น
           </p>
           <ul className="divide-y">
             {sum.filters.map((f, i) => (
@@ -241,8 +260,8 @@ export function ResultsView({ run, sum, onOpen }: {
                 </span>
                 <span className={cn("w-16 shrink-0 text-right text-sm font-bold tabular-nums", toneClass(f.delta))}>{fmtPct(f.delta, 1)}</span>
                 {f.best && (
-                  <button type="button" onClick={() => onOpen(f.best!.row.s, f.best!.row.f, f.best!.key)} title="เปิดคู่ที่ดีที่สุดของตัวกรองนี้บนกราฟ"
-                    aria-label={`เปิด ${nameOf(f.best.row.s)} กรอง ${filterLabel(f.f)} บนกราฟ`}
+                  <button type="button" onClick={() => onOpen(f.best!.row.s, f.best!.row.f, f.best!.key)} title="ดูกราฟ + สรุปของคู่ที่ดีที่สุดของตัวกรองนี้"
+                    aria-label={`ดูกราฟของ ${nameOf(f.best.row.s)} กรอง ${filterLabel(f.f)}`}
                     className="grid size-8 shrink-0 place-items-center border text-muted-foreground hover:border-primary hover:text-foreground"><ChartLine size={14} /></button>
                 )}
               </li>

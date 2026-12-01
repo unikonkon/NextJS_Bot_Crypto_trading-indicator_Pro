@@ -34,7 +34,7 @@ function Stat({ label, value, className, sub }: { label: string; value: string; 
   );
 }
 
-function SideCard({ side, s }: { side: "long" | "short"; s: SideStats }) {
+export function SideCard({ side, s }: { side: "long" | "short"; s: SideStats }) {
   const long = side === "long";
   return (
     <div className={cn("border p-3", long ? "border-up/30 bg-up/5" : "border-down/30 bg-down/5")}>
@@ -58,7 +58,7 @@ function SideCard({ side, s }: { side: "long" | "short"; s: SideStats }) {
 
 const PAGE = 20;
 
-function TradeList({ trades, onPick, picked }: { trades: Trade[]; onPick?: (t: Trade) => void; picked?: Trade | null }) {
+export function TradeList({ trades, onPick, picked }: { trades: Trade[]; onPick?: (t: Trade) => void; picked?: Trade | null }) {
   const hasNotes = trades.some((t) => t.entryNote || t.exitNote);
   const [filter, setFilter] = useState<"all" | "long" | "short">("all");
   const [page, setPage] = useState(0);

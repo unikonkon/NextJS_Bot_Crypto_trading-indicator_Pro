@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChartLine, Funnel, TrendDown, TrendUp } from "@phosphor-icons/react";
+import { BookmarkSimple, ChartLine, Funnel, TrendDown, TrendUp } from "@phosphor-icons/react";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 import { getIndicator, sourceOf } from "@/lib/engine/registry";
@@ -72,12 +72,22 @@ function sortValue(e: Entry, k: SortKey): number {
 
 type Open = (s: string, f: string | null, datasetKey: string) => void;
 
-function Line({ e, rank, showTf, showCoin, showFilter, onOpen }: { e: Entry; rank: number; showTf: boolean; showCoin: boolean; showFilter: boolean; onOpen: Open }) {
+/** What a row can do: show its chart + summary, be saved to /saved */
+export interface RowActions {
+  onOpen: Open;
+  onSave: Open;
+  isSaved: (s: string, f: string | null, datasetKey: string) => boolean;
+  /** A save is in progress */
+  busy: boolean;
+}
+
+function Line({ e, rank, showTf, showCoin, showFilter, act }: { e: Entry; rank: number; showTf: boolean; showCoin: boolean; showFilter: boolean; act: RowActions }) {
   const def = getIndicator(e.s);
   const r = e.row;
   const delta = e.f && e.base !== null ? e.ret - e.base : null;
-  return (
-    <li className="flex items-center gap-2.5 px-3 py-2">
+  const saved = !!e.dsKey && act.isSaved(e.s, e.f, e.dsKey);
+  const body = (
+    <>
       <span className={cn("w-5 shrink-0 self-start pt-0.5 text-center text-[11px] tabular-nums", rank <= 3 ? "font-bold" : "text-muted-foreground")}>{rank}</span>
       <span className="min-w-0 flex-1 space-y-0.5">
         <span className="flex items-center gap-1.5">
@@ -86,16 +96,18 @@ function Line({ e, rank, showTf, showCoin, showFilter, onOpen }: { e: Entry; ran
           {showTf && <span className="shrink-0 bg-muted px-1 text-[10px] font-medium tabular-nums">{e.tf}</span>}
           {showCoin && e.coin && <span className="shrink-0 text-[10px] font-medium text-muted-foreground">{e.coin}</span>}
         </span>
-        {showFilter && <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-[10px] tabular-nums text-muted-foreground">
-          {e.f ? (
-            <span className="inline-flex min-w-0 max-w-full items-center gap-1 border border-primary/40 px-1 text-primary">
-              <Funnel size={9} className="shrink-0" /><span className="truncate">{filterLabel(e.f)}</span>
-            </span>
-          ) : (
-            <span className="shrink-0 border px-1">ไม่กรอง</span>
-          )}
-          {delta !== null && <span className={cn("shrink-0", toneClass(delta))}>{fmtPct(delta, 1)} จากไม่กรอง</span>}
-        </span>}
+        {showFilter && (
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-[10px] tabular-nums text-muted-foreground">
+            {e.f ? (
+              <span className="inline-flex min-w-0 max-w-full items-center gap-1 border border-primary/40 px-1 text-primary">
+                <Funnel size={9} className="shrink-0" /><span className="truncate">{filterLabel(e.f)}</span>
+              </span>
+            ) : (
+              <span className="shrink-0 border px-1">ไม่กรอง</span>
+            )}
+            {delta !== null && <span className={cn("shrink-0", toneClass(delta))}>{fmtPct(delta, 1)} จากไม่กรอง</span>}
+          </span>
+        )}
         <span className="flex flex-wrap gap-x-2 text-[10px] tabular-nums text-muted-foreground">
           {!r && (
             <span>เฉลี่ย {e.n} เหรียญ · กำไร <b className={e.profitable === e.n ? "text-up" : e.profitable === 0 ? "text-down" : "text-foreground"}>{e.profitable}/{e.n}</b></span>
@@ -111,13 +123,24 @@ function Line({ e, rank, showTf, showCoin, showFilter, onOpen }: { e: Entry; ran
       </span>
       {r?.sp && <span className="hidden shrink-0 sm:block"><Sparkline values={r.sp} width={64} height={20} /></span>}
       <span className={cn("w-16 shrink-0 text-right text-xs font-bold tabular-nums", toneClass(e.ret))}>{fmtPct(e.ret, 1)}</span>
-      {e.dsKey ? (
-        <button type="button" onClick={() => onOpen(e.s, e.f, e.dsKey!)} title="เปิดบนกราฟ: ใช้กลยุทธ์ + ตัวกรองนี้ ดูจุดเข้า-ออก ปรับค่า แล้วบันทึกได้"
-          aria-label={`เปิด ${nameOf(e.s)} ${e.coin} ${e.tf} บนกราฟ`}
-          className="grid size-8 shrink-0 place-items-center border text-muted-foreground hover:border-primary hover:text-foreground"><ChartLine size={14} /></button>
-      ) : (
-        <span className="size-8 shrink-0" />
-      )}
+    </>
+  );
+  if (!e.dsKey) return <li className="flex items-center gap-2.5 px-3 py-2">{body}</li>;
+  const key = e.dsKey;
+  return (
+    <li className="flex items-stretch">
+      <button type="button" onClick={() => act.onOpen(e.s, e.f, key)} title="ดูกราฟ จุดเข้า-ออก และสรุปของผลนี้"
+        aria-label={`ดูกราฟของ ${nameOf(e.s)} ${e.coin} ${e.tf}`}
+        className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pl-3 pr-1 text-left hover:bg-muted/40">
+        {body}
+        <ChartLine size={14} className="shrink-0 text-muted-foreground" />
+      </button>
+      <button type="button" disabled={act.busy} onClick={() => act.onSave(e.s, e.f, key)} aria-pressed={saved}
+        title={saved ? "บันทึกไว้แล้ว — กดเพื่อบันทึกผลล่าสุดทับ" : "บันทึกผลนี้ไปที่ “ที่บันทึกไว้”"}
+        aria-label={`${saved ? "บันทึกแล้ว" : "บันทึก"} ${nameOf(e.s)} ${e.coin} ${e.tf}`}
+        className={cn("grid w-10 shrink-0 place-items-center border-l hover:bg-muted/40 disabled:opacity-40", saved ? "text-primary" : "text-muted-foreground hover:text-foreground")}>
+        <BookmarkSimple size={15} weight={saved ? "fill" : "regular"} />
+      </button>
     </li>
   );
 }
@@ -127,7 +150,7 @@ function Line({ e, rank, showTf, showCoin, showFilter, onOpen }: { e: Entry; ran
  * several → every timeframe in one list or one list per timeframe, each coin on its own or averaged over the coins.
  * With trend filters: the best setup of each strategy, or every strategy × filter pair.
  */
-export function TopList({ sum, onOpen }: { sum: LabSummary; onOpen: Open }) {
+export function TopList({ sum, act }: { sum: LabSummary; act: RowActions }) {
   const [tfMode, setTfMode] = useState<TfMode>("all");
   const [coinMode, setCoinMode] = useState<CoinMode>("each");
   // One strategy tested with filters = "which filter suits it" → list every pair straight away
@@ -210,7 +233,7 @@ export function TopList({ sum, onOpen }: { sum: LabSummary; onOpen: Open }) {
               : pairs
                 ? "1 แถว = กลยุทธ์ + ตัวกรอง 1 คู่ (รวมแบบไม่กรอง) บนชุดข้อมูลเดียว"
                 : `1 แถว = กลยุทธ์ 1 ตัวบนชุดข้อมูลเดียว${hasFilters ? " ด้วยการตั้งค่าที่กำไรสูงสุด (กรองหรือไม่กรอง)" : ""}`}
-            {mode === "each" && <> · กด <ChartLine size={11} className="inline align-[-2px]" /> เพื่อใช้กลยุทธ์นั้นบนกราฟ</>}
+            {mode === "each" && <> · แตะแถวเพื่อดูกราฟ + สรุป · <BookmarkSimple size={11} className="inline align-[-2px]" /> บันทึกผลนั้น</>}
           </p>
           <select value={sort} onChange={(e) => { setSort(e.target.value as SortKey); reset(); }} aria-label="เรียงตาม"
             className="h-8 shrink-0 border bg-background px-2 text-[11px] outline-none focus:border-ring">
@@ -222,7 +245,7 @@ export function TopList({ sum, onOpen }: { sum: LabSummary; onOpen: Open }) {
       {tfView === "all" ? (
         <div className="border bg-card">
           <ol className="divide-y">
-            {entries.slice(0, limit).map((e, i) => <Line key={e.id} e={e} rank={i + 1} showTf={multiTf} showCoin={multiCoin} showFilter={hasFilters} onOpen={onOpen} />)}
+            {entries.slice(0, limit).map((e, i) => <Line key={e.id} e={e} rank={i + 1} showTf={multiTf} showCoin={multiCoin} showFilter={hasFilters} act={act} />)}
           </ol>
           {entries.length > limit && (
             <button type="button" onClick={() => setLimit((n) => n + PAGE)} className="h-10 w-full border-t text-[11px] text-muted-foreground hover:text-foreground">
@@ -243,7 +266,7 @@ export function TopList({ sum, onOpen }: { sum: LabSummary; onOpen: Open }) {
                   {top !== null && <span className={cn("ml-auto font-semibold tabular-nums", toneClass(top))}>สูงสุด {fmtPct(top, 1)}</span>}
                 </p>
                 <ol className="divide-y">
-                  {list.slice(0, shown).map((e, i) => <Line key={e.id} e={e} rank={i + 1} showTf={false} showCoin={multiCoin} showFilter={hasFilters} onOpen={onOpen} />)}
+                  {list.slice(0, shown).map((e, i) => <Line key={e.id} e={e} rank={i + 1} showTf={false} showCoin={multiCoin} showFilter={hasFilters} act={act} />)}
                 </ol>
                 {list.length > shown && (
                   <button type="button" onClick={() => setMore((m) => ({ ...m, [tf]: shown + SECTION }))} className="h-9 w-full border-t text-[11px] text-muted-foreground hover:text-foreground">
