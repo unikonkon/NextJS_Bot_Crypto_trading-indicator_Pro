@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: "ทดสอบย้อนหลังและจัดอันดับ indicator เทรดคริปโตด้วยข้อมูลแท่งเทียน Binance",
     start_url: "/klines",
     display: "standalone",
-    background_color: "#0a0e16",
-    theme_color: "#0a0e16",
+    background_color: "#181818",
+    theme_color: "#181818",
     icons: [
       { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
       { src: "/icon-512.png", sizes: "512x512", type: "image/png" },

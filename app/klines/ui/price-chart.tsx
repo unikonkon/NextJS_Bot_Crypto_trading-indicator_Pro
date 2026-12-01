@@ -83,7 +83,7 @@ function themeOptions(dark: boolean) {
   return {
     layout: {
       background: { color: "transparent" },
-      textColor: dark ? "#9ca3af" : "#6b7280",
+      textColor: dark ? "#a6a6a6" : "#615a50",
       fontSize: 11,
       panes: { separatorColor: border, separatorHoverColor: dark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.15)", enableResize: true },
     },
