@@ -5,11 +5,11 @@ import { Play, Stop, TrendUp, TrendDown, Warning, Cpu, Check, X, Plus, Funnel, F
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
-import { listIndicators, categoriesInUse, sourcesInUse, sourceOf, getIndicator } from "@/lib/engine/registry";
+import { listIndicators, categoriesInUse, sourcesInUse, sourceOf, getIndicator, htfFits } from "@/lib/engine/registry";
 import { HTF_CHOICES, htfBest } from "@/lib/engine/htf";
 import {
   CATEGORY_LABELS, HTF_LABELS, SOURCE_LABELS,
-  type BacktestSummary, type Category, type HtfInterval, type IndicatorDef, type Source, type TradeMode,
+  type BacktestSummary, type Category, type HtfInterval, type IndicatorDef, type Params, type Source, type TradeMode,
 } from "@/lib/engine/types";
 import { SourceBadge } from "./indicator-picker";
 import { IndicatorList } from "./indicator-info";
@@ -178,6 +178,8 @@ interface Props {
   /** The rows come from a filter grid */
   grid: boolean;
   rankHtf: RankHtf;
+  /** Params set per indicator (filters use them too) */
+  paramsById: Record<string, Params>;
   onRankHtf: (v: RankHtf | ((p: RankHtf) => RankHtf)) => void;
   /** Timeframes larger than the chart's */
   tfChoices: HtfInterval[];
@@ -229,6 +231,8 @@ function HtfGrid(p: Props) {
   const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
   const tfs = v.intervals.filter((i) => p.tfChoices.includes(i));
   const shown = v.filters.slice(0, 12);
+  // Filters with a built-in larger-TF filter are skipped on timeframes it cannot add to
+  const skipped = v.filters.reduce((n, id) => n + tfs.filter((tf) => !htfFits(id, p.paramsById[id], tf)).length, 0);
 
   return (
     <section className={cn("space-y-3 border px-3 py-3", v.enabled && "border-primary/50 bg-muted/30")}>
@@ -301,12 +305,13 @@ function HtfGrid(p: Props) {
                 })}
               </div>
             )}
-            <p className="text-[10px] text-muted-foreground">★ = timeframe ที่ตัวกรองชุดแนะนำทำกำไรมากสุด (Trendlines 1W · CM MacD/CCI/OBV 3D · VWAP/EMA/CDC 1D)</p>
+            <p className="text-[10px] text-muted-foreground">★ = timeframe ที่ตัวกรองชุดแนะนำทำกำไรมากสุด (Trendlines 1W · CM MacD/CCI/OBV 3D · VWAP/EMA/CDC 1D · CDC + กรอง OBV 3D 1D)</p>
           </div>
 
           {/* 3) size of the run */}
           <p className={cn("border-l-2 px-2 py-1 text-[10px] tabular-nums", p.runs > 5000 ? "border-warn text-warn" : "border-primary/50 text-muted-foreground")}>
             {p.strategies} กลยุทธ์ × ({v.filters.length} ตัวกรอง × {tfs.length} TF + ไม่กรอง){p.source === "files" && ` × ${p.files.length} ไฟล์ (เฉพาะ TF ที่ใหญ่กว่าไฟล์)`} = <b>{p.runs.toLocaleString()}</b> รอบ
+            {skipped > 0 && ` · ข้าม ${skipped} คู่ที่ตัวกรองในตัวใช้ไม่ได้ (TF ไม่เล็กกว่า TF ของตัวกรองในตัว)`}
             {p.runs > 5000 && " · หลายพันรอบ อาจใช้เวลาหลายสิบวินาที"}
           </p>
           <p className="text-[10px] leading-snug text-muted-foreground">

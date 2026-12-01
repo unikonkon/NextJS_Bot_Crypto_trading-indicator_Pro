@@ -180,6 +180,11 @@ export interface IndicatorDef<R = unknown> {
   minBars: number;
   /** Warm-up bars before evaluation should start (defaults to minBars) */
   warmupBars?(p: Params, tfMinutes: number): number;
+  /**
+   * Largest bar spacing (minutes) where it differs from a simpler indicator — e.g. one with a built-in
+   * filter on a larger timeframe. The ranking grid skips it as a trend filter on larger timeframes.
+   */
+  maxTfMinutes?(p: Params): number;
   /** Fill timing when the user leaves it on "auto" (defaults to "close") */
   defaultFill?: FillMode;
   compute(bars: Bars, p: Params, ctx: ComputeContext): R;

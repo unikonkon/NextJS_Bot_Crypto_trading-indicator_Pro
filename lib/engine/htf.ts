@@ -13,6 +13,8 @@ export const HTF_CHOICES: { id: string; best: HtfInterval }[] = [
   { id: "vwap_cross", best: "1d" },
   { id: "ema_cross", best: "1d" },
   { id: "cdc_actionzone", best: "1d" },
+  // CDC Long + Short with OBV Trend 3D as its own filter
+  { id: "cdc_obv", best: "1d" },
 ];
 
 /** Recommended timeframe of a preset filter (null for the others) */

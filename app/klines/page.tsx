@@ -6,7 +6,7 @@ import { BookmarkSimple, CaretDown, CaretRight, ChartLineUp, Faders, Info, Ranki
 import { cn } from "@/lib/utils";
 import { INTERVAL_MINUTES, INTERVALS, type Interval } from "@/lib/types/kline";
 import { toBars } from "@/lib/engine/math";
-import { detectTfMinutes, getIndicator, htfApplies, htfIndicator, htfIndicatorWarmup, htfWarmupBars, listIndicators, normalizeParams, sourceOf, warmupOf } from "@/lib/engine/registry";
+import { detectTfMinutes, getIndicator, htfApplies, htfFits, htfIndicator, htfIndicatorWarmup, htfWarmupBars, listIndicators, normalizeParams, sourceOf, warmupOf } from "@/lib/engine/registry";
 import { htfTrend, normalizeHtf } from "@/lib/engine/htf";
 import { getPool, AbortedError } from "@/lib/engine/worker/pool";
 import { DEFAULT_CONFIG, HTF_INTERVALS, HTF_LABELS, HTF_MINUTES, type BacktestConfig, type BacktestResult, type BacktestSummary, type Bars, type Trade, type HtfInterval, type IndicatorDef, type PanePlot, type Params } from "@/lib/engine/types";
@@ -178,6 +178,11 @@ export default function KlinesPage() {
   const gridFilters = useMemo(() => (rankHtf.enabled ? rankHtf.filters.filter((id) => getIndicator(id)) : []), [rankHtf]);
   const gridTfs = useMemo(() => (rankHtf.enabled ? rankHtf.intervals.filter((i) => tfChoices.includes(i)) : []), [rankHtf, tfChoices]);
   const gridOn = gridFilters.length > 0 && gridTfs.length > 0;
+  /** Filter × timeframe pairs of the grid (a filter with a built-in larger-TF filter skips the TFs it cannot add to) */
+  const gridPairs = useCallback(
+    (tfs: HtfInterval[]) => gridFilters.flatMap((id) => tfs.filter((tf) => htfFits(id, paramsById[id], tf)).map((tf) => ({ id, tf }))),
+    [gridFilters, paramsById],
+  );
   /** Timeframes the ranking asked to load (only fetched once a grid ranking is started) */
   const [rankLoad, setRankLoad] = useState<HtfInterval[]>([]);
 
@@ -187,10 +192,10 @@ export default function KlinesPage() {
     if (htfActive) add(htfCfg.interval, htfWarmupBars(htfCfg));
     for (const tf of rankLoad) {
       if (!gridTfs.includes(tf)) continue;
-      for (const id of gridFilters) add(tf, htfWarmupBars({ enabled: true, interval: tf, indicator: id, params: { [id]: paramsById[id] ?? {} } }));
+      for (const { id } of gridPairs([tf])) add(tf, htfWarmupBars({ enabled: true, interval: tf, indicator: id, params: { [id]: paramsById[id] ?? {} } }));
     }
     return [...out].map(([interval, warmBars]) => ({ interval, warmBars }));
-  }, [htfActive, htfCfg, rankLoad, gridTfs, gridFilters, paramsById]);
+  }, [htfActive, htfCfg, rankLoad, gridTfs, gridPairs, paramsById]);
 
   const csvSymbol = data.source?.kind === "csv" ? /^([A-Z0-9]{5,})_/.exec(data.source.file)?.[1] : undefined;
   const htf = useHtfSets({
@@ -297,10 +302,10 @@ export default function KlinesPage() {
   const rankRuns = filesMode
     ? selectedFiles.reduce((n, f) => {
         const tf = fileTfMinutes(f);
-        const tfs = gridOn && tf > 0 ? gridTfs.filter((t) => HTF_MINUTES[t] > tf).length : 0;
-        return n + rankDefs.length * (gridFilters.length * tfs + 1);
+        const pairs = gridOn && tf > 0 ? gridPairs(gridTfs.filter((t) => HTF_MINUTES[t] > tf)).length : 0;
+        return n + rankDefs.length * (pairs + 1);
       }, 0)
-    : rankDefs.length * (gridOn ? gridFilters.length * gridTfs.length + 1 : 1);
+    : rankDefs.length * (gridOn ? gridPairs(gridTfs).length + 1 : 1);
   const filesKey = selectedFiles.map((f) => `${f.file}:${f.size}:${f.to}`).join(",");
   // The ranking itself never uses the single-run filter: it is either unfiltered or the grid
   const rankConfig = useMemo<BacktestConfig>(() => ({ ...config, htf: { ...htfCfg, enabled: false } }), [config, htfCfg]);
@@ -330,8 +335,8 @@ export default function KlinesPage() {
           for (const d of defs) {
             jobs.push({ job: { indicatorId: d.id, params: paramsById[d.id], config: rankConfig, full: false }, meta: { def: d, filter: null } });
             if (!gridOn || tf <= 0) continue;
-            for (const id of gridFilters) for (const t of gridTfs) {
-              if (HTF_MINUTES[t] <= tf) continue; // the filter must be a larger timeframe than the file
+            // the filter must be a larger timeframe than the file
+            for (const { id, tf: t } of gridPairs(gridTfs.filter((x) => HTF_MINUTES[x] > tf))) {
               jobs.push({
                 job: { indicatorId: d.id, params: paramsById[d.id], config: { ...rankConfig, htf: { enabled: true, interval: t, indicator: id, params: { [id]: paramsById[id] ?? {} } } }, full: false },
                 meta: { def: d, filter: { indicator: id, interval: t } },
@@ -356,7 +361,7 @@ export default function KlinesPage() {
         rankCtrl.current = null;
       }
     }
-  }, [rankDefs, selectedFiles, symbol, paramsById, rankConfig, gridOn, gridFilters, gridTfs, bars, configKey, setError]);
+  }, [rankDefs, selectedFiles, symbol, paramsById, rankConfig, gridOn, gridPairs, gridTfs, bars, configKey, setError]);
 
   const runRanking = useCallback(async (afterReload = false) => {
     const defs = rankDefs;
@@ -378,7 +383,7 @@ export default function KlinesPage() {
     const combos: Combo[] = [];
     for (const d of defs) {
       combos.push({ def: d, filter: null });
-      if (gridOn) for (const id of gridFilters) for (const tf of gridTfs) combos.push({ def: d, filter: { indicator: id, interval: tf } });
+      if (gridOn) for (const { id, tf } of gridPairs(gridTfs)) combos.push({ def: d, filter: { indicator: id, interval: tf } });
     }
     rankCtrl.current?.abort();
     const ctrl = new AbortController();
@@ -415,7 +420,7 @@ export default function KlinesPage() {
       }
     }
   }, [rankDefs, bars, paramsById, rankConfig, configKey, setError, tfMinutes, isLatest, limit, evalBars, data.loadedAt,
-    gridOn, gridFilters, gridTfs, gridLoaded, htf.loading, htfError, filesMode, runFilesRanking]);
+    gridOn, gridPairs, gridTfs, gridLoaded, htf.loading, htfError, filesMode, runFilesRanking]);
 
   // Run the ranking once the extra history (chart warm-up and grid timeframes) has arrived
   useEffect(() => {
@@ -886,6 +891,7 @@ export default function KlinesPage() {
               applied={htfCfg.enabled ? { indicator: htfCfg.indicator, interval: htfCfg.interval } : null}
               grid={rank?.grid ?? false}
               rankHtf={rankHtf}
+              paramsById={paramsById}
               onRankHtf={setRankHtf}
               tfChoices={tfChoices}
               chartTf={filesMode ? selectedFiles.find((f) => fileTfMinutes(f) === minFileTf)?.interval ?? "—" : interval}

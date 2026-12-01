@@ -89,6 +89,13 @@ export function htfApplies(f: HtfFilter | undefined, tfMinutes: number): f is Ht
   return !!f?.enabled && tfMinutes > 0 && tfMinutes < (HTF_MINUTES[f.interval] ?? 0);
 }
 
+/** Whether `id` is worth running as a filter on `interval` (false when its built-in filter would not apply there) */
+export function htfFits(id: string, params: Partial<Params> | undefined, interval: HtfInterval): boolean {
+  const def = getIndicator(id);
+  if (!def?.maxTfMinutes) return true;
+  return HTF_MINUTES[interval] <= def.maxTfMinutes(normalizeParams(def, params));
+}
+
 /** Indicator + params the higher-timeframe filter runs (stored params normalized to the indicator) */
 export function htfIndicator(f: HtfFilter) {
   const h = normalizeHtf(f);
