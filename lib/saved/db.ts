@@ -3,12 +3,15 @@
  *   saved     — strategies saved from /klines with their backtest result
  *   bars      — candlestick bars, one record per coin + timeframe
  *   barsMeta  — one small row per record of `bars` (so listing them never reads the bars)
+ *   labRuns   — test-lab runs: the plan, its settings and the state of every dataset (resumable)
+ *   labRows   — results of one dataset of a run, keyed by [runId, key]
  */
 const DB_NAME = "indicators";
 /** v2: bars are keyed by [symbol, interval] (v1 held a single coin, keyed by interval) */
-const DB_VERSION = 2;
+/** v3: test-lab stores */
+const DB_VERSION = 3;
 
-export type StoreName = "saved" | "bars" | "barsMeta";
+export type StoreName = "saved" | "bars" | "barsMeta" | "labRuns" | "labRows";
 
 let opening: Promise<IDBDatabase> | null = null;
 
@@ -24,6 +27,8 @@ export function openDb(): Promise<IDBDatabase> {
         if (!has("saved")) db.createObjectStore("saved", { keyPath: "id" });
         if (!has("bars")) db.createObjectStore("bars", { keyPath: ["symbol", "interval"] });
         if (!has("barsMeta")) db.createObjectStore("barsMeta", { keyPath: ["symbol", "interval"] });
+        if (!has("labRuns")) db.createObjectStore("labRuns", { keyPath: "id" });
+        if (!has("labRows")) db.createObjectStore("labRows", { keyPath: ["runId", "key"] });
         // v1 stores: move what they hold into the new ones (same record shape), then drop them
         for (const [from, to] of [["klines", "bars"], ["klineMeta", "barsMeta"]] as const) {
           if (!tx || !has(from)) continue;
@@ -73,8 +78,8 @@ export async function dbGet<T>(store: StoreName, key: IDBValidKey): Promise<T | 
   return req.result as T | undefined;
 }
 
-export async function dbGetAll<T>(store: StoreName): Promise<T[]> {
-  const req = await transact([store], "readonly", (s) => s(store).getAll());
+export async function dbGetAll<T>(store: StoreName, range?: IDBKeyRange): Promise<T[]> {
+  const req = await transact([store], "readonly", (s) => s(store).getAll(range));
   return req.result as T[];
 }
 

@@ -2,14 +2,15 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { BookmarkSimple, CaretDown, CaretRight, ChartLineUp, Faders, Info, Ranking, Plus, X, TrendUp, TrendDown, Warning, Eye, EyeSlash } from "@phosphor-icons/react";
+import { useRouter } from "next/navigation";
+import { BookmarkSimple, CaretDown, CaretRight, ChartLineUp, Faders, Flask, Info, Ranking, Plus, X, TrendUp, TrendDown, Warning, Eye, EyeSlash } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
 import { INTERVAL_MINUTES, INTERVALS, type Interval } from "@/lib/types/kline";
 import { toBars } from "@/lib/engine/math";
 import { detectTfMinutes, getIndicator, htfApplies, htfFits, htfIndicator, htfIndicatorWarmup, htfWarmupBars, listIndicators, normalizeParams, sourceOf, warmupOf } from "@/lib/engine/registry";
 import { htfTrend, normalizeHtf } from "@/lib/engine/htf";
 import { getPool, AbortedError } from "@/lib/engine/worker/pool";
-import { DEFAULT_CONFIG, HTF_INTERVALS, HTF_LABELS, HTF_MINUTES, type BacktestConfig, type BacktestResult, type BacktestSummary, type Bars, type Trade, type HtfInterval, type IndicatorDef, type PanePlot, type Params } from "@/lib/engine/types";
+import { DEFAULT_CONFIG, HTF_INTERVALS, HTF_LABELS, HTF_MINUTES, type BacktestConfig, type BacktestResult, type Bars, type Trade, type HtfInterval, type IndicatorDef, type PanePlot, type Params } from "@/lib/engine/types";
 import { useKlineData } from "./lib/use-kline-data";
 import { useHtfSets, type HtfWant } from "./lib/use-htf-data";
 import { useLocalState } from "./lib/use-local-state";
@@ -22,22 +23,19 @@ import { IndicatorPicker } from "./ui/indicator-picker";
 import { IndicatorList } from "./ui/indicator-info";
 import { StrategyPanel } from "./ui/strategy-panel";
 import { ResultsPanel } from "./ui/results-panel";
-import { DEFAULT_RANK_HTF, RankingPanel, fileLabel, inScope, type RankHtf, type RankRow, type RankScope, type RankSource } from "./ui/ranking-panel";
-import { MultiCompare, type CompareMode, type CompareRow } from "./ui/file-compare";
+import { DEFAULT_RANK_HTF, RankingPanel, inScope, type RankHtf, type RankRow, type RankScope } from "./ui/ranking-panel";
 import { SymbolPicker } from "./ui/symbol-picker";
 import { TradeNav } from "./ui/trade-nav";
-import { fileTfMinutes, runOnCoins, runOnFiles } from "./lib/batch";
+import { sendToLab } from "./lab/lib/plan";
 import type { CsvFileInfo } from "@/app/api/dataShowUI/route";
 import { makePreset, savePreset } from "@/lib/trading/presets";
-import { listSaved, makeSaved, onSavedChange, putSaved, readStartup, setupKey, startupDone, type SavedData } from "@/lib/saved/strategies";
+import { listSaved, makeSaved, onSavedChange, putSaved, readStartup, replaceSaved, setupKey, startupDone, type SavedData } from "@/lib/saved/strategies";
 
 /** Mobile bottom navigation — the results sit under the chart in the "chart" tab */
 type MobileTab = "chart" | "strategy" | "ranking";
 
 /** Upper bound of bars fetched (evaluation window + warm-up) — 50 Binance requests */
 const MAX_BARS = 50_000;
-/** Evaluation bars per coin in a multi-coin test (each coin is downloaded from Binance) */
-const MAX_COIN_EVAL = 10_000;
 type SideTab = "strategy" | "ranking";
 
 const NAV: { tab: MobileTab; label: string; icon: typeof ChartLineUp }[] = [
@@ -47,6 +45,7 @@ const NAV: { tab: MobileTab; label: string; icon: typeof ChartLineUp }[] = [
 ];
 
 export default function KlinesPage() {
+  const router = useRouter();
   const data = useKlineData();
 
   // ─── Persisted preferences ────────────────────────────────
@@ -62,13 +61,9 @@ export default function KlinesPage() {
   /** Explanations of the chart's indicators, opened from the chart toolbar */
   const [showInfo, setShowInfo] = useLocalState("klines.chartInfo", false);
   const [rankScope, setRankScope] = useLocalState<RankScope>("klines.rankScope", "all");
-  /** CSV files picked for multi-file runs, and whether the ranking uses them */
-  const [batchFiles, setBatchFiles] = useLocalState<string[]>("klines.batchFiles", []);
-  /** Coins (pairs) picked for the multi-coin test, and which kind of dataset the strategy tab compares */
+  /** Coins (pairs) ticked in the coin picker to test in the lab */
   const [batchCoins, setBatchCoins] = useLocalState<string[]>("klines.batchCoins", []);
-  const [compareMode, setCompareMode] = useLocalState<CompareMode>("klines.compareMode", "coins");
   const [symOpen, setSymOpen] = useState<null | "single" | "multi">(null);
-  const [rankSource, setRankSource] = useLocalState<RankSource>("klines.rankSource", "chart");
 
   // Set once the persisted values are loaded and the startup strategy (if any) is applied — the first fetch waits for it
   const [ready, setReady] = useState(false);
@@ -132,13 +127,13 @@ export default function KlinesPage() {
   useEffect(() => { desiredRef.current = desiredTotal; }, [desiredTotal]);
   const requestedRef = useRef("");
 
-  /** Market switched to match data that is loaded separately (a CSV file, a saved range) — that change must not fetch "latest" */
+  /** Market switched to match data that is loaded separately (a CSV file, a saved range) — that change must not fetch "latest" ("*" = whatever the market is) */
   const csvMarketRef = useRef("");
 
   // Reload when the market changes
   useEffect(() => {
     if (!ready) return;
-    if (csvMarketRef.current === `${symbol}|${interval}`) { csvMarketRef.current = ""; return; }
+    if (csvMarketRef.current === "*" || csvMarketRef.current === `${symbol}|${interval}`) { csvMarketRef.current = ""; return; }
     csvMarketRef.current = "";
     const src = sourceRef.current;
     if (src?.kind === "range") { loadRange(symbol, interval, src.start, src.toNow ? Date.now() : src.end, src.toNow); return; }
@@ -166,15 +161,7 @@ export default function KlinesPage() {
   const htfLabel = `${htfInd.def.name} ${HTF_LABELS[htfCfg.interval]}`;
 
   const [rankHtf, setRankHtf] = useLocalState<RankHtf>("klines.rankHtf", DEFAULT_RANK_HTF);
-  const selectedFiles = useMemo(() => data.csvFiles.filter((f) => batchFiles.includes(f.file)), [data.csvFiles, batchFiles]);
-  const filesMode = rankSource === "files";
-  // Multi-file ranking: the filter timeframes must be larger than the smallest selected file's
-  const minFileTf = useMemo(() => {
-    const tfs = selectedFiles.map(fileTfMinutes).filter((m) => m > 0);
-    return tfs.length ? Math.min(...tfs) : 0;
-  }, [selectedFiles]);
-  const rankTfBase = filesMode ? minFileTf : dataTfMinutes;
-  const tfChoices = useMemo(() => (rankTfBase > 0 ? HTF_INTERVALS.filter((i) => HTF_MINUTES[i] > rankTfBase) : []), [rankTfBase]);
+  const tfChoices = useMemo(() => (dataTfMinutes > 0 ? HTF_INTERVALS.filter((i) => HTF_MINUTES[i] > dataTfMinutes) : []), [dataTfMinutes]);
   const gridFilters = useMemo(() => (rankHtf.enabled ? rankHtf.filters.filter((id) => getIndicator(id)) : []), [rankHtf]);
   const gridTfs = useMemo(() => (rankHtf.enabled ? rankHtf.intervals.filter((i) => tfChoices.includes(i)) : []), [rankHtf, tfChoices]);
   const gridOn = gridFilters.length > 0 && gridTfs.length > 0;
@@ -292,80 +279,20 @@ export default function KlinesPage() {
   }, [setShowTrades, isDesktop]);
 
   // ─── Ranking (many indicators in parallel, same evaluation window) ──
-  const [rank, setRank] = useState<{ rows: RankRow[]; bars: Bars; configKey: string; grid: boolean; files: boolean } | null>(null);
-  const [rankStage, setRankStage] = useState<string | null>(null);
+  const [rank, setRank] = useState<{ rows: RankRow[]; bars: Bars; configKey: string; grid: boolean } | null>(null);
   const [rankRunning, setRankRunning] = useState(false);
   const [rankProgress, setRankProgress] = useState<{ done: number; total: number } | null>(null);
   const [rankPending, setRankPending] = useState<{ since: Date | null } | null>(null);
   const rankCtrl = useRef<AbortController | null>(null);
   const rankDefs = useMemo(() => listIndicators().filter((d) => inScope(d, rankScope, favorites)), [rankScope, favorites]);
-  const rankRuns = filesMode
-    ? selectedFiles.reduce((n, f) => {
-        const tf = fileTfMinutes(f);
-        const pairs = gridOn && tf > 0 ? gridPairs(gridTfs.filter((t) => HTF_MINUTES[t] > tf)).length : 0;
-        return n + rankDefs.length * (pairs + 1);
-      }, 0)
-    : rankDefs.length * (gridOn ? gridPairs(gridTfs).length + 1 : 1);
-  const filesKey = selectedFiles.map((f) => `${f.file}:${f.size}:${f.to}`).join(",");
+  const rankRuns = rankDefs.length * (gridOn ? gridPairs(gridTfs).length + 1 : 1);
   // The ranking itself never uses the single-run filter: it is either unfiltered or the grid
   const rankConfig = useMemo<BacktestConfig>(() => ({ ...config, htf: { ...htfCfg, enabled: false } }), [config, htfCfg]);
-  const configKey = `${JSON.stringify(rankConfig)}|${filesMode ? `files=${filesKey}` : evalBars ?? "all"}|${gridOn ? `${gridFilters.join(",")}@${gridTfs.join(",")}` : "nogrid"}`;
+  const configKey = `${JSON.stringify(rankConfig)}|${evalBars ?? "all"}|${gridOn ? `${gridFilters.join(",")}@${gridTfs.join(",")}` : "nogrid"}`;
   const gridLoaded = gridTfs.every((tf) => !!htf.sets[tf]);
-
-  /** Ranking over the selected CSV files (own worker pool, one file at a time) */
-  const runFilesRanking = useCallback(async () => {
-    const defs = rankDefs;
-    const files = selectedFiles;
-    if (!defs.length || !files.length) return;
-    rankCtrl.current?.abort();
-    const ctrl = new AbortController();
-    rankCtrl.current = ctrl;
-    setRankRunning(true);
-    setRankProgress(null);
-    setRankStage("กำลังเตรียมไฟล์…");
-    type Meta = { def: IndicatorDef; filter: RankRow["filter"] };
-    try {
-      const res = await runOnFiles<Meta>({
-        files,
-        fallbackSymbol: symbol,
-        signal: ctrl.signal,
-        onProgress: (done, total, stage) => { setRankProgress({ done, total }); setRankStage(stage); },
-        jobsFor: (_file, tf) => {
-          const jobs = [];
-          for (const d of defs) {
-            jobs.push({ job: { indicatorId: d.id, params: paramsById[d.id], config: rankConfig, full: false }, meta: { def: d, filter: null } });
-            if (!gridOn || tf <= 0) continue;
-            // the filter must be a larger timeframe than the file
-            for (const { id, tf: t } of gridPairs(gridTfs.filter((x) => HTF_MINUTES[x] > tf))) {
-              jobs.push({
-                job: { indicatorId: d.id, params: paramsById[d.id], config: { ...rankConfig, htf: { enabled: true, interval: t, indicator: id, params: { [id]: paramsById[id] ?? {} } } }, full: false },
-                meta: { def: d, filter: { indicator: id, interval: t } },
-              });
-            }
-          }
-          return jobs;
-        },
-      });
-      const rows: RankRow[] = res.map(({ file, meta: { def: d, filter }, out }) => {
-        const base = { id: d.id, name: d.name, category: d.category, source: sourceOf(d), filter, file: file.file };
-        return out instanceof Error ? { ...base, summary: null, error: out.message } : { ...base, summary: out as BacktestSummary };
-      });
-      setRank({ rows, bars, configKey, grid: gridOn, files: true });
-    } catch (err) {
-      if (!(err instanceof AbortedError)) setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (rankCtrl.current === ctrl) {
-        setRankRunning(false);
-        setRankProgress(null);
-        setRankStage(null);
-        rankCtrl.current = null;
-      }
-    }
-  }, [rankDefs, selectedFiles, symbol, paramsById, rankConfig, gridOn, gridPairs, gridTfs, bars, configKey, setError]);
 
   const runRanking = useCallback(async (afterReload = false) => {
     const defs = rankDefs;
-    if (filesMode) { await runFilesRanking(); return; }
     if (!defs.length || bars.length < 50) return;
     // Every indicator must be evaluated on the same window → load enough history for the longest warm-up first
     const maxWarm = Math.max(0, ...defs.map((d) => warmupOf(d, normalizeParams(d, paramsById[d.id]), tfMinutes)));
@@ -409,7 +336,7 @@ export default function KlinesPage() {
         const base = { id: d.id, name: d.name, category: d.category, source: sourceOf(d), filter };
         return o instanceof Error ? { ...base, summary: null, error: o.message } : { ...base, summary: o as RankRow["summary"] };
       });
-      setRank({ rows, bars, configKey, grid: gridOn, files: false });
+      setRank({ rows, bars, configKey, grid: gridOn });
     } catch (err) {
       if (!(err instanceof AbortedError)) setError(String(err));
     } finally {
@@ -420,7 +347,7 @@ export default function KlinesPage() {
       }
     }
   }, [rankDefs, bars, paramsById, rankConfig, configKey, setError, tfMinutes, isLatest, limit, evalBars, data.loadedAt,
-    gridOn, gridPairs, gridTfs, gridLoaded, htf.loading, htfError, filesMode, runFilesRanking]);
+    gridOn, gridPairs, gridTfs, gridLoaded, htf.loading, htfError]);
 
   // Run the ranking once the extra history (chart warm-up and grid timeframes) has arrived
   useEffect(() => {
@@ -440,77 +367,7 @@ export default function KlinesPage() {
     setRankPending(null);
     setRankRunning(false);
   }, []);
-  const rankStale = !!rank && (rank.configKey !== configKey || (!rank.files && rank.bars !== bars));
-
-  // ─── Current strategy on several coins or CSV files (strategy tab) ──
-  const [compare, setCompare] = useState<Partial<Record<CompareMode, { rows: CompareRow[]; key: string }>>>({});
-  const [compareRunning, setCompareRunning] = useState(false);
-  const [compareProgress, setCompareProgress] = useState<{ done: number; total: number; stage: string } | null>(null);
-  const compareCtrl = useRef<AbortController | null>(null);
-  // Coins use the chart's timeframe and "latest N bars" (capped), with the strategy's warm-up on top
-  const coinEval = Math.min(MAX_COIN_EVAL, limit);
-  const coinBars = Math.min(MAX_BARS, coinEval + strategyWarmup);
-  const strategyKey = `${def.id}|${JSON.stringify(params)}|${JSON.stringify(config)}`;
-  const compareKeys: Record<CompareMode, string> = {
-    files: `${strategyKey}|${filesKey}`,
-    coins: `${strategyKey}|${batchCoins.join(",")}|${interval}|${coinEval}`,
-  };
-
-  const runCompare = useCallback(async () => {
-    const mode = compareMode;
-    const key = compareKeys[mode];
-    if (mode === "files" ? !selectedFiles.length : !batchCoins.length) return;
-    compareCtrl.current?.abort();
-    const ctrl = new AbortController();
-    compareCtrl.current = ctrl;
-    setCompareRunning(true);
-    setCompareProgress(null);
-    const job = { indicatorId: def.id, params, config, full: false as const };
-    const toRow = (k: string, label: string, out: unknown): CompareRow =>
-      out instanceof Error ? { key: k, label, summary: null, error: out.message } : { key: k, label, summary: out as BacktestSummary };
-    try {
-      let rows: CompareRow[];
-      if (mode === "files") {
-        const res = await runOnFiles({
-          files: selectedFiles,
-          fallbackSymbol: symbol,
-          signal: ctrl.signal,
-          onProgress: (done, total, stage) => setCompareProgress({ done, total, stage }),
-          jobsFor: () => [{ job, meta: null }],
-        });
-        rows = res.map(({ file, out }) => toRow(file.file, fileLabel(file.file, data.csvFiles), out));
-      } else {
-        const res = await runOnCoins({
-          symbols: batchCoins,
-          interval,
-          bars: coinBars,
-          signal: ctrl.signal,
-          onProgress: (done, total, stage) => setCompareProgress({ done, total, stage }),
-          jobsFor: () => [{ job: { ...job, evalBars: coinEval }, meta: null }],
-        });
-        rows = res.map(({ symbol: sym, out }) => toRow(sym, sym.replace(/USDT$/, ""), out));
-      }
-      setCompare((prev) => ({ ...prev, [mode]: { key, rows } }));
-    } catch (err) {
-      if (!(err instanceof AbortedError)) setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      if (compareCtrl.current === ctrl) {
-        setCompareRunning(false);
-        setCompareProgress(null);
-        compareCtrl.current = null;
-      }
-    }
-    // compareKeys is derived from the values below
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [compareMode, selectedFiles, batchCoins, symbol, interval, coinBars, coinEval, def, params, config, data.csvFiles, filesKey, setError]);
-  const cancelCompare = useCallback(() => compareCtrl.current?.abort(), []);
-
-  // Started from the data sheet: run once the new selection / source is in state
-  const [autoRun, setAutoRun] = useState<null | "rank" | "compare">(null);
-  useEffect(() => {
-    if (autoRun === "rank" && filesMode && !rankRunning) { setAutoRun(null); void runRanking(); }
-    else if (autoRun === "compare" && !compareRunning) { setAutoRun(null); void runCompare(); }
-  }, [autoRun, filesMode, rankRunning, compareRunning, runRanking, runCompare]);
+  const rankStale = !!rank && (rank.configKey !== configKey || rank.bars !== bars);
 
   // ─── Navigation helpers ───────────────────────────────────
   const showResults = useCallback(() => {
@@ -522,7 +379,6 @@ export default function KlinesPage() {
 
   /** Put a CSV file on the chart, following its pair / timeframe without refetching from Binance */
   const { loadCsv } = data;
-  const activeFile = data.source?.kind === "csv" ? data.source.file : null;
   const loadFileToChart = useCallback((f: CsvFileInfo) => {
     const sym = f.symbol ?? symbol;
     const tf = f.interval && (INTERVALS as readonly string[]).includes(f.interval) ? (f.interval as Interval) : interval;
@@ -534,30 +390,41 @@ export default function KlinesPage() {
     loadCsv(f.file);
   }, [symbol, interval, setSymbol, setInterval, loadCsv]);
 
-  // ─── Startup: the strategy opened from /saved, or the one chosen to show first ──
+  /** Saved entry opened from /saved — saving can overwrite it instead of adding a new one */
+  const [editing, setEditing] = useState<{ id: string; name: string } | null>(null);
+
+  // ─── Startup: a setup sent from /saved or the test lab, or the strategy chosen to show first ──
   useEffect(() => {
     let alive = true;
-    readStartup().catch(() => null).then((e) => {
+    readStartup().catch(() => null).then((st) => {
       if (!alive) return;
       startupDone();
+      const e = st?.setup;
       if (e && !getIndicator(e.indicatorId)) {
         setError(`เปิด “${e.name}” ไม่ได้ — ไม่พบ indicator ${e.indicatorName} ในระบบแล้ว`);
       } else if (e) {
-        const tf = (INTERVALS as readonly string[]).includes(e.interval) ? e.interval : "1h";
+        // A setup may carry only part of this (e.g. just the indicator, to change its settings) — the rest stays as it is
+        const tf = e.interval && (INTERVALS as readonly string[]).includes(e.interval) ? e.interval : null;
+        const overlays = e.overlays;
         setStrategyId(e.indicatorId);
-        setParamsById((prev) => ({ ...prev, ...Object.fromEntries(e.overlays.map((o) => [o.id, o.params])), [e.indicatorId]: e.params }));
-        setConfig({ ...DEFAULT_CONFIG, ...e.config });
-        setOverlayIds(e.overlays.map((o) => o.id).filter((id) => !!getIndicator(id)));
-        if (e.data.kind === "latest") {
-          setLimit(Math.min(MAX_BARS, Math.max(50, Math.round(e.data.limit))));
-        } else {
-          // Loaded right here, so the market effect below must not fetch "latest" on top
-          csvMarketRef.current = `${e.symbol}|${tf}`;
-          if (e.data.kind === "csv") loadCsv(e.data.file);
-          else loadRange(e.symbol, tf, e.data.start, e.data.toNow ? Date.now() : e.data.end, e.data.toNow);
+        if (e.params || overlays) {
+          setParamsById((prev) => ({ ...prev, ...Object.fromEntries((overlays ?? []).map((o) => [o.id, o.params])), ...(e.params ? { [e.indicatorId]: e.params } : {}) }));
         }
-        setSymbol(e.symbol);
-        setInterval(tf);
+        if (e.config) setConfig({ ...DEFAULT_CONFIG, ...e.config });
+        if (overlays) setOverlayIds(overlays.map((o) => o.id).filter((id) => !!getIndicator(id)));
+        if (e.data?.kind === "latest") {
+          setLimit(Math.min(MAX_BARS, Math.max(50, Math.round(e.data.limit))));
+        } else if (e.data?.kind === "csv") {
+          // Loaded right here, so the market effect below must not fetch "latest" on top
+          csvMarketRef.current = e.symbol && tf ? `${e.symbol}|${tf}` : "*";
+          loadCsv(e.data.file);
+        } else if (e.data && e.symbol && tf) {
+          csvMarketRef.current = `${e.symbol}|${tf}`;
+          loadRange(e.symbol, tf, e.data.start, e.data.toNow ? Date.now() : e.data.end, e.data.toNow);
+        }
+        if (e.symbol) setSymbol(e.symbol);
+        if (tf) setInterval(tf);
+        if (st?.savedId) setEditing({ id: st.savedId, name: e.name });
       }
       setReady(true);
     });
@@ -566,10 +433,6 @@ export default function KlinesPage() {
 
   /** Use a ranking row on the chart: its strategy and its filter (or no filter) */
   const applyFromRanking = useCallback((row: RankRow) => {
-    if (row.file && row.file !== activeFile) {
-      const f = data.csvFiles.find((x) => x.file === row.file);
-      if (f) loadFileToChart(f);
-    }
     setStrategyId(row.id);
     setConfig((c) => {
       const h = normalizeHtf(c.htf);
@@ -583,7 +446,7 @@ export default function KlinesPage() {
     });
     if (!isDesktop) setMobileTab("chart");
     else window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [isDesktop, setStrategyId, setConfig, paramsById, activeFile, data.csvFiles, loadFileToChart]);
+  }, [isDesktop, setStrategyId, setConfig, paramsById]);
 
   /** Apply only a filter (from the per-filter summary) to the current strategy */
   const applyFilter = useCallback((f: NonNullable<RankRow["filter"]> | null) => {
@@ -619,29 +482,51 @@ export default function KlinesPage() {
   /** setupKey → id of everything saved, to mark the current setup as saved */
   const [savedKeys, setSavedKeys] = useState<Record<string, string>>({});
   const [justSaved, setJustSaved] = useState<string | null>(null);
-  useEffect(() => {
-    const load = () => listSaved()
+  const refreshSaved = useCallback(() => {
+    listSaved()
       .then((list) => setSavedKeys(Object.fromEntries(list.map((x) => [setupKey(x), x.id]))))
       .catch(() => { /* no local database — saving reports the error */ });
-    load();
-    return onSavedChange(load);
   }, []);
-  const saveStrategy = useCallback(async () => {
+  useEffect(() => {
+    refreshSaved();
+    return onSavedChange(refreshSaved);
+  }, [refreshSaved]);
+  /** `replaceId`: overwrite that saved entry (keeps its name) instead of saving this setup as its own entry */
+  const saveStrategy = useCallback(async (replaceId?: string) => {
     if (!result) return;
     try {
-      const entry = await putSaved(makeSaved({
+      const made = makeSaved({
         indicatorId: def.id, indicatorName: def.name, params, config,
         symbol: csvSymbol ?? symbol, interval, data: savedData,
         overlays: chartIndicators.filter((c) => !c.isStrategy).map((c) => ({ id: c.def.id, params: c.params })),
         result, bars,
-      }));
-      setSavedKeys((prev) => ({ ...prev, [saveKey]: entry.id }));
+      });
+      const entry = replaceId ? await replaceSaved(replaceId, made) : await putSaved(made);
+      if (replaceId) refreshSaved();
+      else setSavedKeys((prev) => ({ ...prev, [saveKey]: entry.id }));
       setJustSaved(saveKey);
     } catch (err) {
       setError(`บันทึกไม่สำเร็จ: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }, [result, def, params, config, csvSymbol, symbol, interval, savedData, chartIndicators, bars, saveKey, setError]);
+  }, [result, def, params, config, csvSymbol, symbol, interval, savedData, chartIndicators, bars, saveKey, setError, refreshSaved]);
   const savedState = justSaved === saveKey ? "just" as const : savedKeys[saveKey] ? "saved" as const : null;
+
+  // ─── Test lab (/klines/lab): this strategy / the ticked coins on many coins × timeframes ──
+  const [labList, setLabList] = useState<number | null>(null);
+  /** Test only this strategy in the lab (it reads the settings made here) */
+  const testInLab = useCallback((coins?: string[]) => {
+    const here = csvSymbol ?? symbol;
+    sendToLab((cur) => ({ source: "binance", pick: "custom", ids: [def.id], override: null, coins: coins?.length ? coins : cur.coins.length ? cur.coins : [here] }));
+    router.push("/klines/lab");
+  }, [def.id, csvSymbol, symbol, router]);
+  /** Add this strategy to the lab's own list without leaving the chart — to collect several */
+  const addToLab = useCallback(() => {
+    sendToLab((cur) => {
+      const ids = cur.pick === "custom" ? [...new Set([...cur.ids, def.id])] : [def.id];
+      setLabList(ids.length);
+      return { pick: "custom", ids, override: null };
+    });
+  }, [def.id]);
 
   const lastClose = bars.length ? bars.close[bars.length - 1] : null;
   const changePct = bars.length > 1 ? ((bars.close[bars.length - 1] - bars.close[0]) / bars.close[0]) * 100 : null;
@@ -742,6 +627,17 @@ export default function KlinesPage() {
                   defaultOpen={def.id}
                   items={chartIndicators.map((c) => ({ def: c.def, params: c.params, tag: c.isStrategy ? "กลยุทธ์" : "แสดงบนกราฟ" }))}
                 />
+              )}
+
+              {editing && (
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b bg-primary/5 px-3 py-1.5 text-[11px]">
+                  <span className="min-w-0 flex-1 truncate">แก้ไข <b>“{editing.name}”</b> จากที่บันทึกไว้ — ปรับค่าแล้วบันทึกทับได้</span>
+                  <button type="button" disabled={!result || running} onClick={() => void saveStrategy(editing.id)}
+                    className="h-7 shrink-0 bg-primary px-2 text-[11px] font-medium text-primary-foreground disabled:opacity-40">บันทึกทับ</button>
+                  <button type="button" disabled={!result || running} onClick={() => { void saveStrategy(); setEditing(null); }}
+                    className="h-7 shrink-0 border px-2 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-40">บันทึกเป็นรายการใหม่</button>
+                  <button type="button" onClick={() => setEditing(null)} aria-label="เลิกแก้ไข" className="grid size-6 shrink-0 place-items-center text-muted-foreground hover:text-foreground"><X size={12} /></button>
+                </div>
               )}
 
               {savedState === "just" && (
@@ -849,31 +745,28 @@ export default function KlinesPage() {
               onSave={() => void saveStrategy()}
               saved={savedState}
             />
-            <MultiCompare
-              strategyName={def.name}
-              mode={compareMode}
-              onMode={setCompareMode}
-              coinCount={batchCoins.length}
-              fileCount={selectedFiles.length}
-              coinScope={`${interval} · ${coinEval.toLocaleString()} แท่งล่าสุดต่อเหรียญ${strategyWarmup ? ` (+ อุ่นเครื่อง ${strategyWarmup.toLocaleString()})` : ""}${limit > MAX_COIN_EVAL ? ` · จำกัด ${MAX_COIN_EVAL.toLocaleString()} แท่ง` : ""}`}
-              rows={compare[compareMode]?.rows ?? null}
-              running={compareRunning}
-              progress={compareProgress}
-              stale={!!compare[compareMode] && compare[compareMode]!.key !== compareKeys[compareMode]}
-              activeKey={compareMode === "files" ? activeFile : activeFile ? null : symbol}
-              onRun={() => void runCompare()}
-              onCancel={cancelCompare}
-              onSelect={() => (compareMode === "files" ? openData("csv") : setSymOpen("multi"))}
-              onOpen={(key) => {
-                if (compareMode === "files") {
-                  const f = data.csvFiles.find((x) => x.file === key);
-                  if (f) loadFileToChart(f);
-                } else {
-                  setSymbol(key);
-                }
-                if (!isDesktop) setMobileTab("chart");
-              }}
-            />
+            <section className="space-y-2 border-t px-4 py-4">
+              <h3 className="flex items-center gap-1.5 text-xs font-semibold"><Flask size={14} /> ทดสอบหลายเหรียญ / หลาย timeframe</h3>
+              <p className="text-[11px] leading-snug text-muted-foreground">
+                นำ <b className="text-foreground">{def.name}</b> พร้อมค่าที่ตั้งไว้ตรงนี้ ไปรันในห้องทดสอบ — เลือกเหรียญ timeframe และช่วงเวลาได้หลายค่าในรอบเดียว
+              </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button type="button" onClick={() => testInLab()} className="flex h-9 items-center justify-center gap-1.5 bg-primary px-2 text-[11px] font-medium text-primary-foreground hover:bg-primary/90">
+                  <Flask size={13} /> ทดสอบกลยุทธ์นี้
+                </button>
+                <button type="button" onClick={() => setSymOpen("multi")} className="flex h-9 items-center justify-center gap-1.5 border px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground">
+                  เลือกหลายเหรียญ…
+                </button>
+              </div>
+              <p className="flex flex-wrap items-center gap-x-2 text-[10px] text-muted-foreground">
+                <button type="button" onClick={addToLab} className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-2 hover:underline">
+                  <Plus size={11} /> เพิ่มเข้ารายการทดสอบ
+                </button>
+                {labList !== null && (
+                  <span>เพิ่มแล้ว · รายการมี {labList} ตัว · <Link href="/klines/lab" className="font-medium text-foreground underline-offset-2 hover:underline">เปิดห้องทดสอบ</Link></span>
+                )}
+              </p>
+            </section>
           </section>
           <section className={sideVis("ranking")}>
             <RankingPanel
@@ -894,7 +787,7 @@ export default function KlinesPage() {
               paramsById={paramsById}
               onRankHtf={setRankHtf}
               tfChoices={tfChoices}
-              chartTf={filesMode ? selectedFiles.find((f) => fileTfMinutes(f) === minFileTf)?.interval ?? "—" : interval}
+              chartTf={interval}
               runs={rankRuns}
               strategies={rankDefs.length}
               htfLoading={rankRunning && rankPending ? htf.loading : null}
@@ -903,12 +796,6 @@ export default function KlinesPage() {
               onCancel={cancelRanking}
               onApply={applyFromRanking}
               onApplyFilter={applyFilter}
-              source={rankSource}
-              onSource={setRankSource}
-              files={selectedFiles}
-              allFiles={data.csvFiles}
-              onPickFiles={() => openData("csv")}
-              stage={rankStage}
             />
           </section>
         </aside>
@@ -978,8 +865,7 @@ export default function KlinesPage() {
         selected={batchCoins}
         onSelected={setBatchCoins}
         startMulti={symOpen === "multi"}
-        onTest={() => { setCompareMode("coins"); setSideTab("strategy"); setMobileTab("strategy"); setAutoRun("compare"); }}
-        barsPerCoin={coinBars}
+        action={{ label: `ทดสอบ ${batchCoins.length || ""} เหรียญในห้องทดสอบ`, onClick: () => testInLab(batchCoins) }}
       />
       <DataSheet
         key={dataOpen ? "open" : "closed"}
@@ -995,10 +881,6 @@ export default function KlinesPage() {
         lastPrice={bars.length ? bars.close[bars.length - 1] : null}
         maxBars={MAX_BARS}
         initialTab={dataTab}
-        selected={batchFiles}
-        onSelect={setBatchFiles}
-        onRankFiles={() => { setRankSource("files"); goRanking(); setAutoRun("rank"); }}
-        onCompareFiles={() => { setCompareMode("files"); setSideTab("strategy"); setMobileTab("strategy"); setAutoRun("compare"); }}
         loadedAt={data.loadedAt}
         loading={data.loading}
         progress={data.progress}

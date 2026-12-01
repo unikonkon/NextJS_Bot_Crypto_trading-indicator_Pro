@@ -44,8 +44,25 @@ export interface SavedStrategy {
   result: SavedResult;
 }
 
+/**
+ * What /klines can be opened with from another page: at least an indicator; everything left out
+ * (settings, market, data) stays as it is on the chart.
+ */
+export interface OpenSetup {
+  indicatorId: string;
+  name: string;
+  indicatorName: string;
+  params?: Params;
+  config?: BacktestConfig;
+  symbol?: string;
+  interval?: Interval;
+  data?: SavedData;
+  overlays?: { id: string; params: Params }[];
+}
+
 const DEFAULT_KEY = "klines.defaultSaved";
 const OPEN_KEY = "klines.openSaved";
+const SETUP_KEY = "klines.openSetup";
 /** Tells the other open pages of this browser that the list changed */
 const PING_KEY = "klines.savedChanged";
 
@@ -125,6 +142,15 @@ export async function getSaved(id: string): Promise<SavedStrategy | null> {
   return valid(s) ? s : null;
 }
 
+/** Overwrite the entry `id` with a new setup + result, keeping its name and note */
+export async function replaceSaved(id: string, entry: SavedStrategy): Promise<SavedStrategy> {
+  const prev = await getSaved(id);
+  const next: SavedStrategy = prev ? { ...entry, id: prev.id, name: prev.name, note: prev.note } : entry;
+  await dbPut("saved", next);
+  ping();
+  return next;
+}
+
 /** Save; an entry with the same setup keeps its id, name and note and gets the new result */
 export async function putSaved(entry: SavedStrategy): Promise<SavedStrategy> {
   const key = setupKey(entry);
@@ -181,25 +207,47 @@ export function requestOpen(id: string) {
   }
 }
 
-/**
- * What /klines should open with: an entry just picked on /saved, otherwise the startup strategy on the
- * first visit of this page load. Has no side effects — call `startupDone()` once it has been applied.
- */
-export async function readStartup(): Promise<SavedStrategy | null> {
-  let open: string | null = null;
+/** Open /klines with a setup that is not saved (a row of the test lab, "edit the settings of this indicator") */
+export function requestOpenSetup(setup: OpenSetup) {
   try {
-    open = window.sessionStorage.getItem(OPEN_KEY);
+    window.sessionStorage.setItem(SETUP_KEY, JSON.stringify(setup));
   } catch {
     /* storage blocked */
   }
+}
+
+export interface Startup {
+  setup: OpenSetup;
+  /** Set when the setup is a saved entry picked on /saved — saving on /klines can then overwrite it */
+  savedId: string | null;
+}
+
+/**
+ * What /klines should open with: a setup sent from another page, an entry just picked on /saved, otherwise the
+ * startup strategy on the first visit of this page load. Has no side effects — call `startupDone()` once applied.
+ */
+export async function readStartup(): Promise<Startup | null> {
+  let open: string | null = null;
+  try {
+    const raw = window.sessionStorage.getItem(SETUP_KEY);
+    if (raw) {
+      const setup = JSON.parse(raw) as OpenSetup;
+      if (setup && typeof setup.indicatorId === "string") return { setup, savedId: null };
+    }
+    open = window.sessionStorage.getItem(OPEN_KEY);
+  } catch {
+    /* storage blocked or corrupt */
+  }
   const id = open ?? (startupApplied ? null : getDefaultId());
-  return id ? getSaved(id) : null;
+  const saved = id ? await getSaved(id) : null;
+  return saved ? { setup: saved, savedId: open ? saved.id : null } : null;
 }
 
 export function startupDone() {
   startupApplied = true;
   try {
     window.sessionStorage.removeItem(OPEN_KEY);
+    window.sessionStorage.removeItem(SETUP_KEY);
   } catch {
     /* storage blocked */
   }

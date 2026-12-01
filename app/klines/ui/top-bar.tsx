@@ -1,12 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { BookmarkSimple, CaretDown, Database, CircleNotch } from "@phosphor-icons/react";
+import { useSyncExternalStore } from "react";
+import { BookmarkSimple, CaretDown, Database, CircleNotch, Flask } from "@phosphor-icons/react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { INTERVALS, type Interval } from "@/lib/types/kline";
 import { fmtPct, fmtPrice, toneClass } from "../lib/format";
+import { getLabServerState, getLabState, subscribeLab } from "../lab/lib/runner";
 
 const QUICK_INTERVALS: Interval[] = ["5m", "15m", "30m", "1h", "2h", "4h", "1d"];
 
@@ -30,9 +32,11 @@ interface Props {
 }
 
 export function TopBar({ symbol, interval, onInterval, lastClose, changePct, barCount, loading, onOpenData, onOpenSymbol }: Props) {
+  // A lab run keeps going while the chart is used — show it on the link
+  const labRunning = useSyncExternalStore(subscribeLab, getLabState, getLabServerState).run?.status === "running";
   return (
     <header className="sticky top-0 z-30 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-      <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 lg:px-4">
+      <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 max-[379px]:gap-x-1.5 lg:px-4">
         <span className="hidden items-center gap-2 text-sm font-semibold tracking-tight xl:flex">
           {/* eslint-disable-next-line @next/next/no-img-element -- tiny static SVG, no optimisation needed */}
           <img src="/icon.svg" alt="" width={22} height={22} className="size-[22px]" />
@@ -91,8 +95,17 @@ export function TopBar({ symbol, interval, onInterval, lastClose, changePct, bar
             )}
           </Button>
           <Link
+            href="/klines/lab"
+            className="relative inline-flex h-9 min-w-9 items-center justify-center gap-1 whitespace-nowrap border px-2 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground max-[379px]:min-w-8 max-[379px]:px-1.5 md:px-2.5"
+            aria-label="ห้องทดสอบ"
+            title={labRunning ? "ห้องทดสอบ · กำลังรัน" : "ห้องทดสอบ · รันหลายเหรียญ / หลาย timeframe / หลายกลยุทธ์"}
+          >
+            {labRunning ? <CircleNotch size={14} className="animate-spin" /> : <Flask size={14} />}
+            <span className="hidden lg:inline">ห้องทดสอบ</span>
+          </Link>
+          <Link
             href="/saved"
-            className="inline-flex h-9 min-w-9 items-center justify-center gap-1 whitespace-nowrap border px-2 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground md:px-2.5"
+            className="inline-flex h-9 min-w-9 items-center justify-center gap-1 whitespace-nowrap border px-2 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground max-[379px]:min-w-8 max-[379px]:px-1.5 md:px-2.5"
             aria-label="กลยุทธ์ที่บันทึกไว้"
             title="กลยุทธ์ที่บันทึกไว้ · ตั้งค่าหน้าแรก"
           >

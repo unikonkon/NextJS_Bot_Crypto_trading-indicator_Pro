@@ -1,0 +1,219 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { CaretDown, ChartLine } from "@phosphor-icons/react";
+import { Segmented } from "@/components/ui/segmented";
+import { cn } from "@/lib/utils";
+import { INTERVAL_MINUTES, type Interval } from "@/lib/types/kline";
+import { fmtPct, toneClass } from "../../lib/format";
+import { baseOf, datasetLabel } from "../lib/plan";
+import { rowKey, sortStrategies, STRATEGY_SORTS, type LabSummary, type StrategySort } from "../lib/results";
+import type { LabDatasetState, LabRow, LabRun } from "../lib/store";
+import { filterLabel, Heat, nameOf, type HeatCell } from "./parts";
+import { TopList } from "./top-list";
+
+type View = "strategies" | "top" | "matrix" | "filters";
+const PAGE = 20;
+
+const fileName = (d: LabDatasetState) => d.key.replace(/\.csv$/, "");
+const pf = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : "∞");
+
+function RowLine({ r }: { r: LabRow }) {
+  return (
+    <span className="block truncate text-[10px] tabular-nums text-muted-foreground">
+      {r.f ? `กรอง ${filterLabel(r.f)}` : "ไม่กรอง"} · {r.n} ไม้ · ชนะ {r.win.toFixed(0)}% · PF {pf(r.pf)} · DD −{r.dd.toFixed(0)}% · ซื้อถือ {fmtPct(r.hold, 0)}
+    </span>
+  );
+}
+
+/** Results of a run: by strategy, the profit ranking, by coin × timeframe, by filter. `onOpen` puts one backtest on the chart page. */
+export function ResultsView({ run, sum, onOpen }: {
+  run: LabRun; sum: LabSummary;
+  onOpen: (s: string, f: string | null, datasetKey: string) => void;
+}) {
+  const [view, setView] = useState<View>("strategies");
+  const [sort, setSort] = useState<StrategySort>("avg");
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [matrixOf, setMatrixOf] = useState("best");
+  const [cell, setCell] = useState<string | null>(null);
+  const [limit, setLimit] = useState(PAGE);
+
+  // Coins (or files) down, timeframes across
+  const grid = useMemo(() => {
+    const seen = new Set<string>();
+    const clash = run.datasets.some((d) => { const k = `${d.symbol}|${d.interval}`; const dup = seen.has(k); seen.add(k); return dup || !d.symbol; });
+    const rowOf = (d: LabDatasetState) => (clash ? fileName(d) : baseOf(d.symbol));
+    const colOf = (d: LabDatasetState) => (clash ? "" : d.interval);
+    const minutes = (c: string) => INTERVAL_MINUTES[c as Interval] ?? 0;
+    return {
+      rows: [...new Set(run.datasets.map(rowOf))],
+      cols: [...new Set(run.datasets.map(colOf))].sort((a, b) => minutes(a) - minutes(b)),
+      at: new Map(run.datasets.map((d) => [`${rowOf(d)}|${colOf(d)}`, d])),
+    };
+  }, [run.datasets]);
+  const labels = useMemo(() => new Map(run.datasets.map((d) => [d.key, datasetLabel(d)])), [run.datasets]);
+  const label = (key: string) => labels.get(key) ?? key;
+
+  const strategies = useMemo(() => sortStrategies(sum.perStrategy, sort), [sum.perStrategy, sort]);
+  const allGreen = sum.perStrategy.filter((s) => s.profitable === s.n).length;
+  const hasFilters = sum.filters.length > 0;
+  const activeView: View = view === "filters" && !hasFilters ? "strategies" : view;
+
+  const cellOf = (r: string, c: string, value: (d: LabDatasetState) => HeatCell): HeatCell => {
+    const d = grid.at.get(`${r}|${c}`);
+    if (!d) return null;
+    if (d.status === "error") return { wait: "ผิดพลาด" };
+    if (!sum.bestIn.has(d.key)) return { wait: "รอ…" };
+    return value(d);
+  };
+  const cellData = cell ? grid.at.get(cell) : undefined;
+  const cellRows = cellData ? sum.bestIn.get(cellData.key) ?? null : null;
+
+  return (
+    <>
+      <div className="grid grid-cols-3 gap-px border bg-border text-center">
+        <div className="bg-card px-2 py-2">
+          <p className="text-[10px] text-muted-foreground">ชุดข้อมูลที่เสร็จ</p>
+          <p className="text-sm font-semibold tabular-nums">{sum.done.length}/{run.datasets.length}</p>
+        </div>
+        <div className="bg-card px-2 py-2">
+          <p className="text-[10px] text-muted-foreground">กำไรทุกชุดข้อมูล</p>
+          <p className="text-sm font-semibold tabular-nums">{allGreen}/{sum.perStrategy.length} กลยุทธ์</p>
+        </div>
+        <div className="min-w-0 bg-card px-2 py-2">
+          <p className="text-[10px] text-muted-foreground">ครั้งที่กำไรสูงสุด</p>
+          <p className={cn("truncate text-sm font-semibold tabular-nums", toneClass(sum.champion?.row.ret ?? 0))}>
+            {sum.champion ? `${fmtPct(sum.champion.row.ret, 0)} ${label(sum.champion.key)}` : "—"}
+          </p>
+          {sum.champion && <p className="truncate text-[10px] text-muted-foreground">{nameOf(sum.champion.row.s)}</p>}
+        </div>
+      </div>
+      {sum.failed > 0 && <p className="text-[10px] text-warn">{sum.failed.toLocaleString()} รอบรันไม่ได้ (ส่วนมากข้อมูลสั้นกว่าช่วงอุ่นเครื่องของ indicator) — ไม่นับในค่าเฉลี่ย</p>}
+
+      <Segmented<View> value={activeView} onChange={setView} options={[
+        { value: "strategies", label: "กลยุทธ์" },
+        { value: "top", label: "อันดับกำไร" },
+        { value: "matrix", label: "เหรียญ × TF" },
+        ...(hasFilters ? [{ value: "filters" as const, label: "ตัวกรอง" }] : []),
+      ]} />
+
+      {activeView === "strategies" && (
+        <section className="border bg-card">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
+            <p className="min-w-0 flex-1 text-[10px] leading-snug text-muted-foreground">
+              ค่าเฉลี่ยของทุกชุดข้อมูล{hasFilters && " · แต่ละกลยุทธ์แสดงการตั้งค่าที่ดีที่สุด (กรองหรือไม่กรอง)"} · แตะแถวเพื่อดูรายเหรียญ / TF
+            </p>
+            <select value={sort} onChange={(e) => setSort(e.target.value as StrategySort)} aria-label="เรียงตาม"
+              className="h-8 border bg-background px-2 text-[11px] outline-none focus:border-ring">
+              {STRATEGY_SORTS.map((s) => <option key={s.value} value={s.value}>เรียงตาม: {s.label}</option>)}
+            </select>
+          </div>
+          <ul className="divide-y">
+            {strategies.slice(0, limit).map((s, i) => {
+              const isOpen = expanded === s.s;
+              const rowAt = (d: LabDatasetState) => sum.byKey.get(rowKey(s.s, d.key, s.f)) ?? sum.byKey.get(rowKey(s.s, d.key, null));
+              return (
+                <li key={s.s}>
+                  <button type="button" aria-expanded={isOpen} onClick={() => setExpanded(isOpen ? null : s.s)}
+                    className={cn("flex w-full items-center gap-2.5 px-3 py-2 text-left hover:bg-muted/40", isOpen && "bg-muted/40")}>
+                    <span className={cn("w-5 shrink-0 text-center text-[11px] tabular-nums", i < 3 ? "font-bold" : "text-muted-foreground")}>{i + 1}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-xs font-semibold">{nameOf(s.s)}</span>
+                      <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[10px] tabular-nums text-muted-foreground">
+                        {s.f && <span className="bg-primary/15 px-1 text-primary">กรอง {filterLabel(s.f)} <span className={toneClass(s.avg - s.base)}>{fmtPct(s.avg - s.base, 0)}</span></span>}
+                        <span>กำไร <b className={s.profitable === s.n ? "text-up" : s.profitable === 0 ? "text-down" : "text-foreground"}>{s.profitable}/{s.n}</b> ชุด</span>
+                        {s.n > 1 && <span>แย่สุด <span className={toneClass(s.worst.ret)}>{fmtPct(s.worst.ret, 0)}</span> {label(s.worst.key)}</span>}
+                        <span>DD −{s.dd.toFixed(0)}%</span>
+                        <span className="hidden sm:inline">~{s.trades} ไม้/ชุด · ชนะซื้อถือ {s.beatHold}/{s.n}</span>
+                      </span>
+                    </span>
+                    <span className={cn("shrink-0 text-sm font-bold tabular-nums", toneClass(s.avg))}>{fmtPct(s.avg, 1)}</span>
+                    <CaretDown size={12} className={cn("shrink-0 text-muted-foreground transition-transform", isOpen && "rotate-180")} />
+                  </button>
+                  {isOpen && (
+                    <div className="space-y-2 bg-muted/20 px-3 pb-3 pt-2">
+                      <Heat rows={grid.rows} cols={grid.cols}
+                        cell={(r, c) => cellOf(r, c, (d) => { const row = rowAt(d); return row ? { ret: row.ret, note: `${row.n} ไม้${row.f ? "" : s.f ? " · ไม่กรอง" : ""}` } : null; })}
+                        onPick={(r, c) => { const d = grid.at.get(`${r}|${c}`); const row = d && rowAt(d); if (d && row) onOpen(row.s, row.f, d.key); }} />
+                      <p className="flex items-center gap-1 text-[10px] text-muted-foreground"><ChartLine size={12} /> แตะช่องเพื่อเปิดเหรียญ + timeframe นั้นบนกราฟด้วยกลยุทธ์นี้</p>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          {strategies.length > limit && (
+            <button type="button" onClick={() => setLimit((n) => n + PAGE)} className="h-10 w-full border-t text-[11px] text-muted-foreground hover:text-foreground">
+              ดูเพิ่ม ({strategies.length - limit} กลยุทธ์)
+            </button>
+          )}
+        </section>
+      )}
+
+      {activeView === "top" && <TopList sum={sum} onOpen={onOpen} />}
+
+      {activeView === "matrix" && (
+        <section className="space-y-3 border bg-card p-3">
+          <label className="flex items-center gap-2 text-[11px]">
+            <span className="shrink-0 text-muted-foreground">แสดง</span>
+            <select value={matrixOf} onChange={(e) => setMatrixOf(e.target.value)} className="h-8 min-w-0 flex-1 border bg-background px-2 text-[11px] outline-none focus:border-ring">
+              <option value="best">กลยุทธ์ที่ดีที่สุดของแต่ละช่อง</option>
+              {strategies.map((s) => <option key={s.s} value={s.s}>{nameOf(s.s)}</option>)}
+            </select>
+          </label>
+          <Heat rows={grid.rows} cols={grid.cols} picked={cell} onPick={(r, c) => setCell(`${r}|${c}`)}
+            cell={(r, c) => cellOf(r, c, (d) => {
+              const list = sum.bestIn.get(d.key) ?? [];
+              const row = matrixOf === "best" ? list[0] : list.find((x) => x.s === matrixOf);
+              return row ? { ret: row.ret, note: matrixOf === "best" ? nameOf(row.s) : row.f ? `กรอง ${filterLabel(row.f)}` : "ไม่กรอง" } : null;
+            })} />
+          {cellData && cellRows ? (
+            <div className="border">
+              <p className="border-b bg-muted/40 px-3 py-1.5 text-[11px] font-semibold">
+                อันดับใน {datasetLabel(cellData)}
+                {cellData.loaded && <span className="ml-2 font-normal tabular-nums text-muted-foreground">{cellData.loaded.bars.toLocaleString()} แท่ง</span>}
+              </p>
+              <ul className="divide-y">
+                {cellRows.slice(0, 10).map((r, i) => (
+                  <li key={r.s} className="flex items-center gap-2.5 px-3 py-1.5">
+                    <span className="w-4 shrink-0 text-center text-[10px] tabular-nums text-muted-foreground">{i + 1}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[11px] font-medium">{nameOf(r.s)}</span>
+                      <RowLine r={r} />
+                    </span>
+                    <span className={cn("shrink-0 text-xs font-semibold tabular-nums", toneClass(r.ret))}>{fmtPct(r.ret, 1)}</span>
+                    <button type="button" onClick={() => onOpen(r.s, r.f, cellData.key)} className="h-7 shrink-0 border px-2 text-[10px] text-muted-foreground hover:text-foreground">เปิดบนกราฟ</button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p className="text-[10px] text-muted-foreground">แตะช่องเพื่อดูอันดับกลยุทธ์ของเหรียญ + timeframe นั้น</p>
+          )}
+        </section>
+      )}
+
+      {activeView === "filters" && (
+        <section className="border bg-card">
+          <p className="border-b px-3 py-2 text-[10px] leading-snug text-muted-foreground">
+            กำไรที่เปลี่ยนไปเมื่อใส่ตัวกรอง เทียบกับไม่กรองของกลยุทธ์เดียวกันบนชุดข้อมูลเดียวกัน (เฉลี่ยทุกคู่)
+          </p>
+          <ul className="divide-y">
+            {sum.filters.map((f, i) => (
+              <li key={f.f} className="flex items-center gap-2.5 px-3 py-2">
+                <span className={cn("w-5 shrink-0 text-center text-[11px] tabular-nums", i < 3 ? "font-bold" : "text-muted-foreground")}>{i + 1}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs font-medium">{filterLabel(f.f)}</span>
+                  <span className="block text-[10px] tabular-nums text-muted-foreground">
+                    ดีขึ้น {f.improved.toLocaleString()}/{f.n.toLocaleString()} คู่ · กำไรเฉลี่ยเมื่อกรอง <span className={toneClass(f.avg)}>{fmtPct(f.avg, 1)}</span>
+                  </span>
+                </span>
+                <span className={cn("shrink-0 text-sm font-bold tabular-nums", toneClass(f.delta))}>{fmtPct(f.delta, 1)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}

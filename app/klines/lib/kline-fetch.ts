@@ -1,4 +1,4 @@
-import { parseKline, type BinanceKlineRaw, type KlineData } from "@/lib/types/kline";
+import { INTERVAL_MINUTES, parseKline, type BinanceKlineRaw, type Interval, type KlineData } from "@/lib/types/kline";
 
 /** Downloading and parsing candlestick bars (no React) — shared by the chart, batch runs and the local cache */
 const PAGE = 1000;
@@ -48,23 +48,64 @@ export async function fetchLatestKlines(
   return all;
 }
 
-/** Every bar of `interval` between start and end, paging forwards (shared by the main data and the trend filter) */
+/** Requests in flight at once when a long range is downloaded */
+const PARALLEL = 4;
+
+/**
+ * Every bar of `interval` between start and end (shared by the main data, the trend filter and the test lab).
+ * The first page finds where the data really begins (a coin listed later than `start`); the rest of the range is
+ * split into page-sized slices downloaded a few at a time. Bars come back in time order.
+ */
 export async function fetchKlinesRange(
   symbol: string, interval: string, start: number, end: number, signal: AbortSignal, onProgress?: (n: number) => void,
 ): Promise<KlineData[]> {
-  const all: KlineData[] = [];
-  let cur = start;
-  while (cur < end) {
-    const page = await fetchPage({ symbol, interval, limit: String(PAGE), startTime: String(cur), endTime: String(end) }, signal);
-    if (page.length === 0) break;
-    all.push(...page);
-    onProgress?.(all.length);
-    const last = page[page.length - 1].closeTime;
-    if (last >= end || page.length < PAGE) break;
-    cur = last + 1;
-    await new Promise((r) => setTimeout(r, 80));
+  if (start >= end) return [];
+  const first = await fetchPage({ symbol, interval, limit: String(PAGE), startTime: String(start), endTime: String(end) }, signal);
+  let count = first.length;
+  if (count) onProgress?.(count);
+  if (count < PAGE) return first;
+  const from = first[count - 1].closeTime + 1;
+  if (from >= end) return first;
+
+  // Monthly bars have no fixed length → plain paging
+  const tfMs = interval === "1M" ? 0 : (INTERVAL_MINUTES[interval as Interval] ?? 0) * 60_000;
+  if (!tfMs) {
+    const all = [...first];
+    let cur = from;
+    while (cur < end) {
+      const page = await fetchPage({ symbol, interval, limit: String(PAGE), startTime: String(cur), endTime: String(end) }, signal);
+      if (page.length === 0) break;
+      all.push(...page);
+      onProgress?.(all.length);
+      const last = page[page.length - 1].closeTime;
+      if (last >= end || page.length < PAGE) break;
+      cur = last + 1;
+    }
+    return all;
   }
-  return all;
+
+  // A slice of PAGE bar lengths never holds more than PAGE bars
+  const span = PAGE * tfMs;
+  const slices: [number, number][] = [];
+  for (let s = from; s < end; s += span) slices.push([s, Math.min(end, s + span - 1)]);
+  const pages = new Array<KlineData[]>(slices.length);
+  let next = 0;
+  let failed = false;
+  const work = async () => {
+    while (next < slices.length && !failed) {
+      const i = next++;
+      try {
+        pages[i] = await fetchPage({ symbol, interval, limit: String(PAGE), startTime: String(slices[i][0]), endTime: String(slices[i][1]) }, signal);
+      } catch (err) {
+        failed = true;
+        throw err;
+      }
+      count += pages[i].length;
+      onProgress?.(count);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, slices.length) }, work));
+  return first.concat(...pages);
 }
 
 export function parseCsv(text: string): KlineData[] {

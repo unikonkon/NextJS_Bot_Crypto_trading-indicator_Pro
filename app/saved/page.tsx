@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, BookmarkSimple, CaretDown, ChartLineUp, Database, HardDrives, House, PencilSimple, ShieldCheck, Trash, Warning, X } from "@phosphor-icons/react";
+import { ArrowLeft, BookmarkSimple, CaretDown, ChartLineUp, Database, Flask, HardDrives, House, PencilSimple, ShieldCheck, Trash, Warning, X } from "@phosphor-icons/react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
@@ -22,6 +22,7 @@ import {
 import { useLocalState } from "@/app/klines/lib/use-local-state";
 import { fmtBytes, fmtDate, fmtDays, fmtNum, fmtPct, fmtPrice, toneClass } from "@/app/klines/lib/format";
 import { SourceBadge } from "@/app/klines/ui/indicator-picker";
+import { LAB_TFS, sendToLab } from "@/app/klines/lab/lib/plan";
 
 type Sort = "new" | "return";
 type Tab = "strategies" | "data";
@@ -88,10 +89,13 @@ function Row({ label, value, changed }: { label: string; value: string; changed?
   );
 }
 
-function SavedCard({ item, isDefault, onOpen, onDefault, onRemove, onRename }: {
+function SavedCard({ item, isDefault, onOpen, onLab, onDefault, onRemove, onRename }: {
   item: SavedStrategy;
   isDefault: boolean;
+  /** Put it on the chart page — the settings can be changed there and saved over this entry */
   onOpen: () => void;
+  /** Test this setup on more coins / timeframes in the test lab */
+  onLab: () => void;
   onDefault: () => void;
   onRemove: () => void;
   onRename: (name: string) => void;
@@ -223,27 +227,38 @@ function SavedCard({ item, isDefault, onOpen, onDefault, onRemove, onRename }: {
         </div>
       </details>
 
-      <div className="mt-3 flex items-center gap-1.5 border-t px-3 py-2">
+      <div className="mt-3 border-t px-3 py-2">
         {confirm ? (
-          <>
+          <div className="flex items-center gap-1.5">
             <p className="min-w-0 flex-1 text-[11px]">ลบรายการนี้?</p>
             <Button variant="destructive" size="lg" onClick={onRemove}><Trash size={14} /> ลบ</Button>
             <Button variant="outline" size="lg" onClick={() => setConfirm(false)}>ยกเลิก</Button>
-          </>
+          </div>
         ) : (
-          <>
-            <Button size="lg" className="min-w-0 flex-1" onClick={onOpen} disabled={!def}>
-              <ChartLineUp size={14} /> เปิดบนกราฟ
-            </Button>
-            <Button variant="outline" size="lg" onClick={onDefault} disabled={!def && !isDefault} aria-pressed={isDefault}
-              className={cn(isDefault && "border-primary text-primary dark:border-primary")}
-              title={isDefault ? "ยกเลิกการแสดงเป็นอันแรกเมื่อเปิดหน้ากราฟ" : "แสดงกลยุทธ์นี้เป็นอันแรกเมื่อเปิดหน้ากราฟ"}>
-              <House size={14} weight={isDefault ? "fill" : "regular"} /> {isDefault ? "เป็นหน้าแรกอยู่" : "ตั้งเป็นหน้าแรก"}
-            </Button>
-            <Button variant="outline" size="icon-lg" onClick={() => setConfirm(true)} aria-label={`ลบ ${item.name}`} title="ลบ">
-              <Trash size={14} />
-            </Button>
-          </>
+          // Two rows, so no button is ever squeezed: what to do with it / where it shows + delete
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-1.5">
+              <Button size="lg" className="min-w-0 shrink" onClick={onOpen} disabled={!def}
+                title="เปิดบนหน้ากราฟพร้อมค่าที่บันทึกไว้ — ปรับค่าแล้วบันทึกทับรายการนี้ได้">
+                <ChartLineUp size={14} />
+                <span className="truncate"><span className="max-[419px]:hidden">เปิดบนกราฟ · </span><span className="min-[420px]:hidden">เปิด · </span>แก้ไขค่า</span>
+              </Button>
+              <Button variant="outline" size="lg" className="min-w-0 shrink" onClick={onLab} disabled={!def}
+                title="นำกลยุทธ์นี้พร้อมค่าที่บันทึกไว้ ไปทดสอบกับหลายเหรียญ / หลาย timeframe">
+                <Flask size={14} /> <span className="truncate">ทดสอบหลายเหรียญ</span>
+              </Button>
+            </div>
+            <div className="flex gap-1.5">
+              <Button variant="outline" size="lg" onClick={onDefault} disabled={!def && !isDefault} aria-pressed={isDefault}
+                className={cn("min-w-0 flex-1", isDefault && "border-primary text-primary dark:border-primary")}
+                title={isDefault ? "ยกเลิกการแสดงเป็นอันแรกเมื่อเปิดหน้ากราฟ" : "แสดงกลยุทธ์นี้เป็นอันแรกเมื่อเปิดหน้ากราฟ"}>
+                <House size={14} weight={isDefault ? "fill" : "regular"} /> <span className="truncate">{isDefault ? "เป็นหน้าแรกอยู่" : "ตั้งเป็นหน้าแรก"}</span>
+              </Button>
+              <Button variant="outline" size="icon-lg" onClick={() => setConfirm(true)} aria-label={`ลบ ${item.name}`} title="ลบ">
+                <Trash size={14} />
+              </Button>
+            </div>
+          </div>
         )}
       </div>
     </article>
@@ -478,6 +493,17 @@ export default function SavedPage() {
     requestOpen(item.id);
     router.push("/klines");
   };
+  /** The lab opens with this indicator, its saved settings (and its trend filter) on its coin + timeframe — add more there */
+  const toLab = (item: SavedStrategy) => {
+    const f = item.config.htf;
+    sendToLab((cur) => ({
+      source: "binance", pick: "custom", ids: [item.indicatorId], coins: [item.symbol],
+      tfs: LAB_TFS.includes(item.interval) ? [item.interval] : cur.tfs,
+      override: { name: item.name, params: { ...(f?.enabled ? f.params : {}), [item.indicatorId]: item.params }, config: item.config },
+      ...(f?.enabled ? { filterOn: true, filters: [f.indicator], htfTfs: [f.interval] } : { filterOn: false }),
+    }));
+    router.push("/klines/lab");
+  };
   const makeDefault = (id: string | null) => {
     setDefaultId(id);
     setDb((prev) => (prev ? { ...prev, defaultId: id } : prev));
@@ -495,6 +521,9 @@ export default function SavedPage() {
             <BookmarkSimple size={15} weight="fill" className="shrink-0 text-primary" /> ที่บันทึกไว้
           </h1>
           <div className="ml-auto flex shrink-0 items-center gap-1">
+            <Link href="/klines/lab" className="inline-flex h-9 items-center gap-1 whitespace-nowrap border px-2.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
+              <Flask size={14} /><span className="hidden sm:inline">ห้องทดสอบ</span>
+            </Link>
             <Link href="/trading/Binance" className="hidden h-9 items-center whitespace-nowrap border px-2.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground sm:inline-flex">
               Binance Trading
             </Link>
@@ -620,6 +649,7 @@ export default function SavedPage() {
                       item={item}
                       isDefault={item.id === defaultId}
                       onOpen={() => open(item)}
+                      onLab={() => toLab(item)}
                       onDefault={() => makeDefault(item.id === defaultId ? null : item.id)}
                       onRemove={() => void act(removeSaved(item.id))}
                       onRename={(name) => void act(updateSaved(item.id, { name }))}

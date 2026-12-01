@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { Check, CheckSquare, CircleNotch, ClockCounterClockwise, MagnifyingGlass, Play, X } from "@phosphor-icons/react";
+import { Check, CheckSquare, CircleNotch, ClockCounterClockwise, Flask, MagnifyingGlass, X } from "@phosphor-icons/react";
 import { Sheet } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -32,7 +32,7 @@ function toPair(q: string): string {
 const baseOf = (pair: string) => pair.replace(/USDT$/, "");
 
 const MAX_RECENT = 8;
-/** Most coins a multi-coin test takes (each is downloaded from Binance) */
+/** Most coins a test-lab run takes (each is downloaded from Binance) */
 export const MAX_MULTI = 100;
 const MAX_RESULTS = 60;
 
@@ -41,20 +41,20 @@ interface Props {
   onClose: () => void;
   symbol: string;
   onPick: (pair: string) => void;
-  /** Coins picked for the multi-coin test (pairs) */
+  /** Coins picked for a multi-coin test (pairs) */
   selected: string[];
   onSelected: (pairs: string[]) => void;
   /** Open straight in multi-select mode */
   startMulti?: boolean;
-  /** Run the current strategy on the selected coins */
-  onTest: () => void;
-  /** Bars downloaded per coin (for the time estimate) */
-  barsPerCoin: number;
+  /** Only multi-select (the test lab's coin list) — no switch back to picking the chart's coin */
+  multiOnly?: boolean;
+  /** Main button of multi-select mode, e.g. "test these coins in the lab" (the sheet closes after it) */
+  action?: { label: string; onClick: () => void };
 }
 
-export function SymbolPicker({ open, onClose, symbol, onPick, selected, onSelected, startMulti, onTest, barsPerCoin }: Props) {
+export function SymbolPicker({ open, onClose, symbol, onPick, selected, onSelected, startMulti, multiOnly, action }: Props) {
   const [query, setQuery] = useState("");
-  const [multi, setMulti] = useState(!!startMulti);
+  const [multi, setMulti] = useState(!!startMulti || !!multiOnly);
   // Focus the search box only with a mouse: on touch screens the keyboard would cover the coin list
   const [focusSearch] = useState(() => typeof window !== "undefined" && window.matchMedia("(hover: hover) and (pointer: fine)").matches);
   const selSet = useMemo(() => new Set(selected), [selected]);
@@ -131,7 +131,6 @@ export function SymbolPicker({ open, onClose, symbol, onPick, selected, onSelect
     const add = sortByVolume(active.coins).map((b) => `${b}USDT`).filter((p) => !selSet.has(p));
     onSelected([...selected, ...add].slice(0, MAX_MULTI));
   };
-  const etaSec = Math.ceil(selected.length * Math.ceil(barsPerCoin / 1000) * 0.15);
 
   const pick = (pair: string) => {
     if (multi) { toggle(pair); return; }
@@ -152,20 +151,23 @@ export function SymbolPicker({ open, onClose, symbol, onPick, selected, onSelect
     <Sheet
       open={open}
       onClose={onClose}
-      title="เลือกคู่เหรียญ"
-      description={multi ? "เลือกหลายเหรียญเพื่อทดสอบกลยุทธ์พร้อมกัน · แตะเพื่อเลือก/เอาออก" : "เลือกตามประเภท หรือพิมพ์ชื่อเหรียญ Binance (เช่น PEPE)"}
+      title={multiOnly ? "เลือกเหรียญที่จะทดสอบ" : "เลือกคู่เหรียญ"}
+      description={multi ? "เลือกหลายเหรียญเพื่อทดสอบในห้องทดสอบ · แตะเพื่อเลือก/เอาออก" : "เลือกตามประเภท หรือพิมพ์ชื่อเหรียญ Binance (เช่น PEPE)"}
       footer={multi ? (
         <div className="space-y-2">
           <p className={cn("text-[10px] tabular-nums", selected.length >= MAX_MULTI ? "text-warn" : "text-muted-foreground")}>
             เลือก {selected.length}{selected.length >= MAX_MULTI ? ` (สูงสุด ${MAX_MULTI})` : ""} เหรียญ
-            {selected.length > 0 && ` · ${barsPerCoin.toLocaleString()} แท่งต่อเหรียญ · ประมาณ ${etaSec < 60 ? `${Math.max(1, etaSec)} วินาที` : `${Math.ceil(etaSec / 60)} นาที`}`}
           </p>
-          <div className="grid grid-cols-[1fr_auto] gap-1.5">
-            <Button size="lg" disabled={selected.length === 0} onClick={() => { onTest(); onClose(); }}>
-              <Play size={13} weight="fill" /> ทดสอบกลยุทธ์ {selected.length || ""} เหรียญ
-            </Button>
-            <Button size="lg" variant="outline" onClick={onClose}>เสร็จ</Button>
-          </div>
+          {action ? (
+            <div className="grid grid-cols-[1fr_auto] gap-1.5">
+              <Button size="lg" disabled={selected.length === 0} onClick={() => { action.onClick(); onClose(); }}>
+                <Flask size={14} /> {action.label}
+              </Button>
+              <Button size="lg" variant="outline" onClick={onClose}>ปิด</Button>
+            </div>
+          ) : (
+            <Button size="lg" className="w-full" onClick={onClose}>เสร็จ</Button>
+          )}
         </div>
       ) : undefined}
     >
@@ -192,7 +194,7 @@ export function SymbolPicker({ open, onClose, symbol, onPick, selected, onSelect
           <Button type="submit" size="lg" className="h-10" disabled={!q}>{multi ? "เพิ่ม" : "ใช้"}</Button>
         </form>
 
-        <div className="flex items-center gap-2">
+        {!multiOnly && <div className="flex items-center gap-2">
           <button type="button" role="switch" aria-checked={multi} onClick={() => { setMulti((m) => !m); if (cat === "selected") setCat("popular"); }}
             className="flex items-center gap-2 text-[11px] font-medium">
             <span className={cn("relative h-5 w-9 shrink-0 rounded-full transition-colors", multi ? "bg-primary" : "bg-muted-foreground/30")}>
@@ -201,7 +203,7 @@ export function SymbolPicker({ open, onClose, symbol, onPick, selected, onSelect
             เลือกหลายเหรียญ
           </button>
           <span className="text-[10px] text-muted-foreground">
-            {multi ? "สำหรับทดสอบกลยุทธ์พร้อมกัน" : "ปิด = แตะเพื่อเปิดบนกราฟ"}
+            {multi ? "สำหรับทดสอบหลายเหรียญในห้องทดสอบ" : "ปิด = แตะเพื่อเปิดบนกราฟ"}
           </span>
           {selected.length > 0 && (
             <button type="button" onClick={() => { setMulti(true); setCat("selected"); setQuery(""); }}
@@ -209,7 +211,7 @@ export function SymbolPicker({ open, onClose, symbol, onPick, selected, onSelect
               ✓ {selected.length}
             </button>
           )}
-        </div>
+        </div>}
 
         {!results && (
           <div className="flex flex-wrap gap-1" role="tablist" aria-label="ประเภทเหรียญ">
