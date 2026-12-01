@@ -24,6 +24,7 @@ import { IndicatorList } from "./ui/indicator-info";
 import { StrategyPanel } from "./ui/strategy-panel";
 import { ResultsPanel } from "./ui/results-panel";
 import { SymbolPicker } from "./ui/symbol-picker";
+import { LabTestSheet } from "./ui/lab-test-sheet";
 import { TradeNav } from "./ui/trade-nav";
 import { LAB_TFS, planDate, requestLabRun, sendToLab, type LabPlan } from "./lab/lib/plan";
 import type { CsvFileInfo } from "@/app/api/dataShowUI/route";
@@ -392,12 +393,18 @@ export default function KlinesPage() {
     () => runInLab({ pick: "custom", ids: [def.id], filterOn: true, filters: HTF_CHOICES.map((c) => c.id), htfTfs: ["1d", "3d", "1w"] }),
     [runInLab, def.id],
   );
-  /** Test only this strategy in the lab (it reads the settings made here) */
-  const testInLab = useCallback((coins?: string[]) => {
-    const here = csvSymbol ?? symbol;
-    sendToLab((cur) => ({ source: "binance", pick: "custom", ids: [def.id], override: null, coins: coins?.length ? coins : cur.coins.length ? cur.coins : [here] }));
+  /** "Test this strategy wider" sheet: several timeframes, a period, more coins */
+  const [testOpen, setTestOpen] = useState(false);
+  const chartRange = useMemo(() => {
+    const here = chartData();
+    return here?.source === "binance" && here.from ? { from: here.from, to: here.to ?? "" } : null;
+  }, [chartData]);
+  /** Hand the plan made in that sheet to the lab (it reads the settings made here); `start` runs it on arrival */
+  const testInLab = useCallback((patch: Partial<LabPlan>, start: boolean) => {
+    sendToLab(patch);
+    if (start) requestLabRun();
     router.push("/klines/lab");
-  }, [def.id, csvSymbol, symbol, router]);
+  }, [router]);
   /** Add this strategy to the lab's own list without leaving the chart — to collect several */
   const addToLab = useCallback(() => {
     sendToLab((cur) => {
@@ -580,12 +587,22 @@ export default function KlinesPage() {
         <aside className="lg:sticky lg:top-[57px] lg:max-h-[calc(100dvh-73px)] lg:self-start lg:overflow-y-auto lg:border lg:bg-card">
           <section className={leftVis("strategy")}>
             {/* Where the ranking tab was: the same ranking, run in the test lab on this chart's data */}
-            <div className="border-b bg-card p-2 lg:sticky lg:top-0 lg:z-10">
+            <div className="grid grid-cols-2 gap-1.5 border-b bg-card p-2 lg:sticky lg:top-0 lg:z-10">
+              <button type="button" onClick={() => setTestOpen(true)} title={`ทดสอบ ${def.name} บนหลาย timeframe เลือกระยะเวลา และเพิ่มเหรียญอื่น`}
+                className="flex h-11 min-w-0 items-center gap-2 border border-primary/60 px-2.5 text-left hover:bg-muted/50">
+                <Flask size={16} className="shrink-0 text-primary" />
+                <span className="min-w-0">
+                  <span className="block truncate text-[11px] font-medium">ทดสอบหลาย TF / เหรียญ</span>
+                  <span className="block truncate text-[10px] text-muted-foreground">{def.name}</span>
+                </span>
+              </button>
               <button type="button" onClick={rankInLab} title="เปิดห้องทดสอบแล้วรันทุกกลยุทธ์บนเหรียญ + timeframe + ช่วงเวลาเดียวกับกราฟนี้"
-                className="flex h-10 w-full items-center gap-2 border px-3 text-left text-[11px] font-medium hover:border-primary hover:bg-muted/50">
-                <ListNumbers size={15} className="shrink-0 text-primary" />
-                <span className="min-w-0 flex-1 truncate">จัดอันดับทุกกลยุทธ์บนข้อมูลนี้</span>
-                <span className="flex shrink-0 items-center gap-0.5 font-normal text-muted-foreground"><Flask size={12} /> ห้องทดสอบ <CaretRight size={11} /></span>
+                className="flex h-11 min-w-0 items-center gap-2 border px-2.5 text-left hover:border-primary hover:bg-muted/50">
+                <ListNumbers size={16} className="shrink-0 text-primary" />
+                <span className="min-w-0">
+                  <span className="block truncate text-[11px] font-medium">จัดอันดับทุกกลยุทธ์</span>
+                  <span className="block truncate text-[10px] text-muted-foreground">บนข้อมูลกราฟนี้</span>
+                </span>
               </button>
             </div>
             <StrategyPanel
@@ -620,23 +637,23 @@ export default function KlinesPage() {
               saved={savedState}
             />
             <section className="space-y-2.5 border-t px-4 py-4">
-              <h3 className="flex items-center gap-1.5 text-xs font-semibold"><Flask size={14} /> ทดสอบ {def.name} ต่อในห้องทดสอบ</h3>
+              <h3 className="flex items-center gap-1.5 text-xs font-semibold"><Flask size={14} /> ทดสอบ {def.name} ให้กว้างขึ้น</h3>
               <p className="text-[11px] leading-snug text-muted-foreground">
-                ใช้ค่าที่ตั้งไว้ในหน้านี้ · ผลทุกรอบบันทึกไว้ให้เปิดดูย้อนหลังได้
+                ใช้ค่าที่ตั้งไว้ในหน้านี้ · รันในห้องทดสอบ ผลทุกรอบบันทึกไว้ให้เปิดดูย้อนหลังได้
               </p>
-              <div className="grid grid-cols-2 gap-1.5">
+              <button type="button" onClick={() => setTestOpen(true)}
+                className="flex h-10 w-full items-center gap-2 bg-primary px-3 text-left text-[11px] font-medium text-primary-foreground hover:bg-primary/90">
+                <Flask size={15} className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate">ทดสอบหลาย timeframe / ระยะเวลา / เหรียญ</span>
+                <CaretRight size={12} className="shrink-0" />
+              </button>
+              <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
                 <button type="button" onClick={findFilterInLab} title={`ลองตัวกรองเทรนด์ใหญ่ชุดแนะนำกับ ${def.name}`}
-                  className="flex h-9 items-center justify-center gap-1.5 border px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground">
-                  <Funnel size={13} /> หาตัวกรองที่ดีสุด
+                  className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-2 hover:underline">
+                  <Funnel size={11} /> หาตัวกรองที่ดีสุด
                 </button>
-                <button type="button" onClick={() => testInLab()} title={`ทดสอบ ${def.name} บนหลายเหรียญ / หลาย timeframe`}
-                  className="flex h-9 items-center justify-center gap-1.5 border px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground">
-                  <Flask size={13} /> หลายเหรียญ / TF
-                </button>
-              </div>
-              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-foreground">
-                <button type="button" onClick={() => setSymOpen("multi")} className="font-medium text-foreground underline-offset-2 hover:underline">เลือกหลายเหรียญ…</button>
-                <button type="button" onClick={addToLab} className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-2 hover:underline">
+                <button type="button" onClick={addToLab} title="สะสม indicator หลายตัวไว้ทดสอบพร้อมกันในห้องทดสอบ"
+                  className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-2 hover:underline">
                   <Plus size={11} /> เพิ่มเข้ารายการทดสอบ
                 </button>
                 {labList !== null && (
@@ -704,7 +721,22 @@ export default function KlinesPage() {
         selected={batchCoins}
         onSelected={setBatchCoins}
         startMulti={symOpen === "multi"}
-        action={{ label: `ทดสอบ ${batchCoins.length || ""} เหรียญในห้องทดสอบ`, onClick: () => testInLab(batchCoins) }}
+        action={{ label: `ใช้ ${batchCoins.length || ""} เหรียญนี้ทดสอบ ${def.name}`, onClick: () => setTestOpen(true) }}
+      />
+      <LabTestSheet
+        open={testOpen}
+        onClose={() => setTestOpen(false)}
+        strategyId={def.id}
+        name={def.name}
+        symbol={csvSymbol ?? symbol}
+        chartTf={interval}
+        coins={batchCoins}
+        onCoins={setBatchCoins}
+        onPickCoins={() => setSymOpen("multi")}
+        filter={htfCfg.enabled ? { indicator: htfCfg.indicator, interval: htfCfg.interval, label: htfLabel } : null}
+        chartRange={chartRange}
+        paramsById={paramsById}
+        onRun={testInLab}
       />
       <DataSheet
         key={dataOpen ? "open" : "closed"}

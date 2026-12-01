@@ -40,10 +40,12 @@ export function ResultsView({ run, sum, act, onSaveMany }: {
 }) {
   const onOpen = act.onOpen;
   const single = run.datasets.length === 1;
-  const [view, setView] = useState<View>(single ? "top" : "strategies");
+  // One dataset → a plain ranking; one strategy on many datasets → the coin × timeframe grid says the most
+  const [view, setView] = useState<View>(single ? "top" : run.strategies.length === 1 ? "matrix" : "strategies");
   const [sort, setSort] = useState<StrategySort>("avg");
   const [expanded, setExpanded] = useState<string | null>(null);
-  const [matrixOf, setMatrixOf] = useState("best");
+  const oneStrategy = run.strategies.length === 1;
+  const [matrixOf, setMatrixOf] = useState(oneStrategy ? run.strategies[0] : "best");
   const [cell, setCell] = useState<string | null>(null);
   const [limit, setLimit] = useState(PAGE);
 
@@ -193,14 +195,22 @@ export function ResultsView({ run, sum, act, onSaveMany }: {
 
       {activeView === "matrix" && (
         <section className="space-y-3 border bg-card p-3">
-          <label className="flex items-center gap-2 text-[11px]">
+          {oneStrategy && <p className="text-[11px] font-medium">{nameOf(run.strategies[0])} <span className="font-normal text-muted-foreground">· แตะช่องเพื่อดูกราฟ + สรุปของเหรียญ / timeframe นั้น</span></p>}
+          <label className={cn("flex items-center gap-2 text-[11px]", oneStrategy && "hidden")}>
             <span className="shrink-0 text-muted-foreground">แสดง</span>
             <select value={matrixOf} onChange={(e) => setMatrixOf(e.target.value)} className="h-8 min-w-0 flex-1 border bg-background px-2 text-[11px] outline-none focus:border-ring">
               <option value="best">กลยุทธ์ที่ดีที่สุดของแต่ละช่อง</option>
               {strategies.map((s) => <option key={s.s} value={s.s}>{nameOf(s.s)}</option>)}
             </select>
           </label>
-          <Heat rows={grid.rows} cols={grid.cols} picked={cell} onPick={(r, c) => setCell(`${r}|${c}`)}
+          <Heat rows={grid.rows} cols={grid.cols} picked={oneStrategy ? null : cell}
+            onPick={(r, c) => {
+              // One strategy: there is nothing to rank inside a cell — go straight to its chart
+              const d = grid.at.get(`${r}|${c}`);
+              const row = oneStrategy && d ? sum.bestIn.get(d.key)?.[0] : null;
+              if (d && row) onOpen(row.s, row.f, d.key);
+              else setCell(`${r}|${c}`);
+            }}
             cell={(r, c) => cellOf(r, c, (d) => {
               const list = sum.bestIn.get(d.key) ?? [];
               const row = matrixOf === "best" ? list[0] : list.find((x) => x.s === matrixOf);
@@ -226,7 +236,7 @@ export function ResultsView({ run, sum, act, onSaveMany }: {
                 ))}
               </ul>
             </div>
-          ) : (
+          ) : !oneStrategy && (
             <p className="text-[10px] text-muted-foreground">แตะช่องเพื่อดูอันดับกลยุทธ์ของเหรียญ + timeframe นั้น</p>
           )}
         </section>
