@@ -3,14 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BookmarkSimple, CaretDown, CaretRight, ChartLineUp, Faders, Flask, Info, Ranking, Plus, X, TrendUp, TrendDown, Warning, Eye, EyeSlash } from "@phosphor-icons/react";
+import { BookmarkSimple, CaretDown, CaretRight, ChartLineUp, Faders, Flask, Funnel, Info, ListNumbers, Plus, X, TrendUp, TrendDown, Warning, Eye, EyeSlash } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
 import { INTERVAL_MINUTES, INTERVALS, type Interval } from "@/lib/types/kline";
 import { toBars } from "@/lib/engine/math";
-import { detectTfMinutes, getIndicator, htfApplies, htfFits, htfIndicator, htfIndicatorWarmup, htfWarmupBars, listIndicators, normalizeParams, sourceOf, warmupOf } from "@/lib/engine/registry";
-import { htfTrend, normalizeHtf } from "@/lib/engine/htf";
+import { detectTfMinutes, getIndicator, htfApplies, htfIndicator, htfIndicatorWarmup, htfWarmupBars, listIndicators, normalizeParams, warmupOf } from "@/lib/engine/registry";
+import { HTF_CHOICES, htfTrend, normalizeHtf } from "@/lib/engine/htf";
 import { getPool, AbortedError } from "@/lib/engine/worker/pool";
-import { DEFAULT_CONFIG, HTF_INTERVALS, HTF_LABELS, HTF_MINUTES, type BacktestConfig, type BacktestResult, type Bars, type Trade, type HtfInterval, type IndicatorDef, type PanePlot, type Params } from "@/lib/engine/types";
+import { DEFAULT_CONFIG, HTF_LABELS, type BacktestConfig, type BacktestResult, type Bars, type Trade, type PanePlot, type Params } from "@/lib/engine/types";
 import { useKlineData } from "./lib/use-kline-data";
 import { useHtfSets, type HtfWant } from "./lib/use-htf-data";
 import { useLocalState } from "./lib/use-local-state";
@@ -23,25 +23,22 @@ import { IndicatorPicker } from "./ui/indicator-picker";
 import { IndicatorList } from "./ui/indicator-info";
 import { StrategyPanel } from "./ui/strategy-panel";
 import { ResultsPanel } from "./ui/results-panel";
-import { DEFAULT_RANK_HTF, RankingPanel, inScope, type RankHtf, type RankRow, type RankScope } from "./ui/ranking-panel";
 import { SymbolPicker } from "./ui/symbol-picker";
 import { TradeNav } from "./ui/trade-nav";
-import { sendToLab } from "./lab/lib/plan";
+import { LAB_TFS, planDate, requestLabRun, sendToLab, type LabPlan } from "./lab/lib/plan";
 import type { CsvFileInfo } from "@/app/api/dataShowUI/route";
 import { makePreset, savePreset } from "@/lib/trading/presets";
 import { listSaved, makeSaved, onSavedChange, putSaved, readStartup, replaceSaved, setupKey, startupDone, type SavedData } from "@/lib/saved/strategies";
 
-/** Mobile bottom navigation — the results sit under the chart in the "chart" tab */
-type MobileTab = "chart" | "strategy" | "ranking";
+/** Mobile bottom navigation — the results sit under the chart in the "chart" tab; ranking / multi-coin tests live in the lab */
+type MobileTab = "chart" | "strategy";
 
 /** Upper bound of bars fetched (evaluation window + warm-up) — 50 Binance requests */
 const MAX_BARS = 50_000;
-type SideTab = "strategy" | "ranking";
 
 const NAV: { tab: MobileTab; label: string; icon: typeof ChartLineUp }[] = [
   { tab: "chart", label: "กราฟ", icon: ChartLineUp },
   { tab: "strategy", label: "กลยุทธ์", icon: Faders },
-  { tab: "ranking", label: "จัดอันดับ", icon: Ranking },
 ];
 
 export default function KlinesPage() {
@@ -60,7 +57,6 @@ export default function KlinesPage() {
   const [showTrades, setShowTrades] = useLocalState("klines.showTrades", true);
   /** Explanations of the chart's indicators, opened from the chart toolbar */
   const [showInfo, setShowInfo] = useLocalState("klines.chartInfo", false);
-  const [rankScope, setRankScope] = useLocalState<RankScope>("klines.rankScope", "all");
   /** Coins (pairs) ticked in the coin picker to test in the lab */
   const [batchCoins, setBatchCoins] = useLocalState<string[]>("klines.batchCoins", []);
   const [symOpen, setSymOpen] = useState<null | "single" | "multi">(null);
@@ -70,8 +66,7 @@ export default function KlinesPage() {
 
   // ─── UI state ─────────────────────────────────────────────
   const [mobileTab, setMobileTab] = useState<MobileTab>("chart");
-  const [sideTab, setSideTab] = useState<SideTab>("strategy");
-  const [picker, setPicker] = useState<null | "strategy" | "overlay" | "filters">(null);
+  const [picker, setPicker] = useState<null | "strategy" | "overlay">(null);
   const [dataOpen, setDataOpen] = useState(false);
   const [dataTab, setDataTab] = useState<"latest" | "range" | "csv" | undefined>(undefined);
   const openData = useCallback((tab?: "latest" | "range" | "csv") => { setDataTab(tab); setDataOpen(true); }, []);
@@ -117,10 +112,9 @@ export default function KlinesPage() {
   const evalBars = isLatest ? limit : undefined;
   const tfMinutes = INTERVAL_MINUTES[interval] ?? 60;
   const strategyWarmup = useMemo(() => warmupOf(def, params, tfMinutes), [def, params, tfMinutes]);
-  const [rankWarmup, setRankWarmup] = useState(0);
   const neededWarmup = useMemo(
-    () => Math.max(rankWarmup, ...chartIndicators.map((c) => warmupOf(c.def, c.params, tfMinutes))),
-    [chartIndicators, rankWarmup, tfMinutes],
+    () => Math.max(0, ...chartIndicators.map((c) => warmupOf(c.def, c.params, tfMinutes))),
+    [chartIndicators, tfMinutes],
   );
   const desiredTotal = Math.min(MAX_BARS, limit + neededWarmup);
   const desiredRef = useRef(desiredTotal);
@@ -151,8 +145,7 @@ export default function KlinesPage() {
   }, [ready, data.loading, data.klines.length, isLatest, bars.length, desiredTotal, symbol, interval, loadLatest]);
 
   // ─── Higher-timeframe trend filter ────────────────────────
-  // Single run: the filter applied from a ranking row (config.htf).
-  // Ranking: a grid of filter indicators × timeframes, compared with no filter.
+  // The filter of this strategy (config.htf) — found in the test lab, which tries filters × timeframes against no filter.
   const htfCfg = useMemo(() => normalizeHtf(config.htf), [config.htf]);
   const htfInd = useMemo(() => htfIndicator(htfCfg), [htfCfg]);
   // Same bar spacing the engine detects, so a CSV of another timeframe is handled correctly
@@ -160,29 +153,10 @@ export default function KlinesPage() {
   const htfActive = htfApplies(htfCfg, dataTfMinutes);
   const htfLabel = `${htfInd.def.name} ${HTF_LABELS[htfCfg.interval]}`;
 
-  const [rankHtf, setRankHtf] = useLocalState<RankHtf>("klines.rankHtf", DEFAULT_RANK_HTF);
-  const tfChoices = useMemo(() => (dataTfMinutes > 0 ? HTF_INTERVALS.filter((i) => HTF_MINUTES[i] > dataTfMinutes) : []), [dataTfMinutes]);
-  const gridFilters = useMemo(() => (rankHtf.enabled ? rankHtf.filters.filter((id) => getIndicator(id)) : []), [rankHtf]);
-  const gridTfs = useMemo(() => (rankHtf.enabled ? rankHtf.intervals.filter((i) => tfChoices.includes(i)) : []), [rankHtf, tfChoices]);
-  const gridOn = gridFilters.length > 0 && gridTfs.length > 0;
-  /** Filter × timeframe pairs of the grid (a filter with a built-in larger-TF filter skips the TFs it cannot add to) */
-  const gridPairs = useCallback(
-    (tfs: HtfInterval[]) => gridFilters.flatMap((id) => tfs.filter((tf) => htfFits(id, paramsById[id], tf)).map((tf) => ({ id, tf }))),
-    [gridFilters, paramsById],
+  const htfWants = useMemo<HtfWant[]>(
+    () => (htfActive ? [{ interval: htfCfg.interval, warmBars: htfWarmupBars(htfCfg) }] : []),
+    [htfActive, htfCfg],
   );
-  /** Timeframes the ranking asked to load (only fetched once a grid ranking is started) */
-  const [rankLoad, setRankLoad] = useState<HtfInterval[]>([]);
-
-  const htfWants = useMemo<HtfWant[]>(() => {
-    const out = new Map<HtfInterval, number>();
-    const add = (interval: HtfInterval, warm: number) => out.set(interval, Math.max(out.get(interval) ?? 0, warm));
-    if (htfActive) add(htfCfg.interval, htfWarmupBars(htfCfg));
-    for (const tf of rankLoad) {
-      if (!gridTfs.includes(tf)) continue;
-      for (const { id } of gridPairs([tf])) add(tf, htfWarmupBars({ enabled: true, interval: tf, indicator: id, params: { [id]: paramsById[id] ?? {} } }));
-    }
-    return [...out].map(([interval, warmBars]) => ({ interval, warmBars }));
-  }, [htfActive, htfCfg, rankLoad, gridTfs, gridPairs, paramsById]);
 
   const csvSymbol = data.source?.kind === "csv" ? /^([A-Z0-9]{5,})_/.exec(data.source.file)?.[1] : undefined;
   const htf = useHtfSets({
@@ -219,8 +193,10 @@ export default function KlinesPage() {
 
   // ─── Single backtest (auto-runs on the worker pool, debounced) ──
   const [single, setSingle] = useState<{ bars: Bars; result: BacktestResult } | null>(null);
-  const [running, setRunning] = useState(false);
-  const [runError, setRunError] = useState<string | null>(null);
+  /** Everything one run depends on — a new object whenever any of it changes */
+  const job = useMemo(() => ({ bars, def, params, config, evalBars, sets: htf.sets }), [bars, def, params, config, evalBars, htf.sets]);
+  /** The job that finished last, and its error (validation / not enough data) */
+  const [settled, setSettled] = useState<{ job: object; error: string | null } | null>(null);
 
   useEffect(() => {
     if (data.klines.length) getPool().setData(data.klines);
@@ -232,28 +208,25 @@ export default function KlinesPage() {
   }, [htf.sets]);
 
   useEffect(() => {
-    if (bars.length === 0) { setRunning(false); return; }
-    if (!htfReady) {
-      // waiting for the higher-timeframe bars (or they failed to load)
-      setRunning(!htfError);
-      setRunError(htfError);
-      return;
-    }
+    // nothing to test yet, or waiting for the higher-timeframe bars (or they failed to load)
+    if (job.bars.length === 0 || !htfReady) return;
     const ctrl = new AbortController();
-    setRunning(true);
     const t = setTimeout(() => {
       getPool()
-        .run({ indicatorId: def.id, params, config, full: true, evalBars }, ctrl.signal)
-        .then((result) => { if (!ctrl.signal.aborted) { setSingle({ bars, result }); setRunError(null); } })
+        .run({ indicatorId: job.def.id, params: job.params, config: job.config, full: true, evalBars: job.evalBars }, ctrl.signal)
+        .then((result) => { if (!ctrl.signal.aborted) { setSingle({ bars: job.bars, result }); setSettled({ job, error: null }); } })
         .catch((err) => {
           if (err instanceof AbortedError || ctrl.signal.aborted) return;
           setSingle(null);
-          setRunError(err instanceof Error ? err.message : String(err));
-        })
-        .finally(() => { if (!ctrl.signal.aborted) setRunning(false); });
+          setSettled({ job, error: err instanceof Error ? err.message : String(err) });
+        });
     }, 180);
     return () => { clearTimeout(t); ctrl.abort(); };
-  }, [bars, def, params, config, evalBars, htfReady, htf.sets, htfError]);
+  }, [job, htfReady]);
+
+  const waitingHtf = bars.length > 0 && !htfReady;
+  const running = bars.length === 0 ? false : waitingHtf ? !htfError : settled?.job !== job;
+  const runError = waitingHtf ? htfError : settled?.error ?? null;
 
   // A result only belongs to the bars it was computed on
   const result = single && single.bars === bars ? single.result : null;
@@ -277,97 +250,6 @@ export default function KlinesPage() {
       else window.scrollTo({ top: 0 });
     });
   }, [setShowTrades, isDesktop]);
-
-  // ─── Ranking (many indicators in parallel, same evaluation window) ──
-  const [rank, setRank] = useState<{ rows: RankRow[]; bars: Bars; configKey: string; grid: boolean } | null>(null);
-  const [rankRunning, setRankRunning] = useState(false);
-  const [rankProgress, setRankProgress] = useState<{ done: number; total: number } | null>(null);
-  const [rankPending, setRankPending] = useState<{ since: Date | null } | null>(null);
-  const rankCtrl = useRef<AbortController | null>(null);
-  const rankDefs = useMemo(() => listIndicators().filter((d) => inScope(d, rankScope, favorites)), [rankScope, favorites]);
-  const rankRuns = rankDefs.length * (gridOn ? gridPairs(gridTfs).length + 1 : 1);
-  // The ranking itself never uses the single-run filter: it is either unfiltered or the grid
-  const rankConfig = useMemo<BacktestConfig>(() => ({ ...config, htf: { ...htfCfg, enabled: false } }), [config, htfCfg]);
-  const configKey = `${JSON.stringify(rankConfig)}|${evalBars ?? "all"}|${gridOn ? `${gridFilters.join(",")}@${gridTfs.join(",")}` : "nogrid"}`;
-  const gridLoaded = gridTfs.every((tf) => !!htf.sets[tf]);
-
-  const runRanking = useCallback(async (afterReload = false) => {
-    const defs = rankDefs;
-    if (!defs.length || bars.length < 50) return;
-    // Every indicator must be evaluated on the same window → load enough history for the longest warm-up first
-    const maxWarm = Math.max(0, ...defs.map((d) => warmupOf(d, normalizeParams(d, paramsById[d.id]), tfMinutes)));
-    // …and the grid's higher-timeframe bars must be loaded (a refresh mid-run would cancel the jobs)
-    if (gridOn) setRankLoad(gridTfs);
-    if (!afterReload && ((gridOn && (!gridLoaded || htf.loading)) || (isLatest && bars.length < Math.min(MAX_BARS, limit + maxWarm)))) {
-      setRankWarmup(maxWarm);
-      setRankRunning(true);
-      setRankPending({ since: data.loadedAt });
-      return;
-    }
-    if (gridOn && !gridLoaded) { setError(htfError ?? "โหลดข้อมูล timeframe ใหญ่ไม่ครบ"); setRankRunning(false); return; }
-
-    type Combo = { def: IndicatorDef; filter: RankRow["filter"] };
-    const combos: Combo[] = [];
-    for (const d of defs) {
-      combos.push({ def: d, filter: null });
-      if (gridOn) for (const { id, tf } of gridPairs(gridTfs)) combos.push({ def: d, filter: { indicator: id, interval: tf } });
-    }
-    rankCtrl.current?.abort();
-    const ctrl = new AbortController();
-    rankCtrl.current = ctrl;
-    setRankRunning(true);
-    setRankProgress({ done: 0, total: combos.length });
-    try {
-      const outs = await getPool().runMany(
-        combos.map(({ def: d, filter }) => ({
-          indicatorId: d.id,
-          params: paramsById[d.id],
-          config: filter
-            ? { ...rankConfig, htf: { enabled: true, interval: filter.interval, indicator: filter.indicator, params: { [filter.indicator]: paramsById[filter.indicator] ?? {} } } }
-            : rankConfig,
-          full: false as const,
-          evalBars,
-        })),
-        (done, total) => setRankProgress({ done, total }),
-        ctrl.signal,
-      );
-      const rows: RankRow[] = combos.map(({ def: d, filter }, i) => {
-        const o = outs[i];
-        const base = { id: d.id, name: d.name, category: d.category, source: sourceOf(d), filter };
-        return o instanceof Error ? { ...base, summary: null, error: o.message } : { ...base, summary: o as RankRow["summary"] };
-      });
-      setRank({ rows, bars, configKey, grid: gridOn });
-    } catch (err) {
-      if (!(err instanceof AbortedError)) setError(String(err));
-    } finally {
-      if (rankCtrl.current === ctrl) {
-        setRankRunning(false);
-        setRankProgress(null);
-        rankCtrl.current = null;
-      }
-    }
-  }, [rankDefs, bars, paramsById, rankConfig, configKey, setError, tfMinutes, isLatest, limit, evalBars, data.loadedAt,
-    gridOn, gridPairs, gridTfs, gridLoaded, htf.loading, htfError]);
-
-  // Run the ranking once the extra history (chart warm-up and grid timeframes) has arrived
-  useEffect(() => {
-    if (!rankPending || data.loading || htf.loading) return;
-    if (gridOn && !gridLoaded) {
-      if (htfError) { setError(htfError); setRankPending(null); setRankRunning(false); }
-      return;
-    }
-    const enough = !isLatest || bars.length >= Math.min(MAX_BARS, limit + rankWarmup);
-    if (!enough && data.loadedAt === rankPending.since) return;
-    setRankPending(null);
-    void runRanking(true);
-  }, [rankPending, data.loading, data.loadedAt, bars.length, limit, rankWarmup, runRanking, htf.loading, gridOn, gridLoaded, htfError, isLatest, setError]);
-
-  const cancelRanking = useCallback(() => {
-    rankCtrl.current?.abort();
-    setRankPending(null);
-    setRankRunning(false);
-  }, []);
-  const rankStale = !!rank && (rank.configKey !== configKey || rank.bars !== bars);
 
   // ─── Navigation helpers ───────────────────────────────────
   const showResults = useCallback(() => {
@@ -431,34 +313,6 @@ export default function KlinesPage() {
     return () => { alive = false; };
   }, [setError, setStrategyId, setParamsById, setConfig, setOverlayIds, setLimit, setSymbol, setInterval, loadCsv, loadRange]);
 
-  /** Use a ranking row on the chart: its strategy and its filter (or no filter) */
-  const applyFromRanking = useCallback((row: RankRow) => {
-    setStrategyId(row.id);
-    setConfig((c) => {
-      const h = normalizeHtf(c.htf);
-      const f = row.filter;
-      return {
-        ...c,
-        htf: f
-          ? { ...h, enabled: true, indicator: f.indicator, interval: f.interval, params: { ...h.params, [f.indicator]: paramsById[f.indicator] ?? {} } }
-          : { ...h, enabled: false },
-      };
-    });
-    if (!isDesktop) setMobileTab("chart");
-    else window.scrollTo({ top: 0, behavior: "smooth" });
-  }, [isDesktop, setStrategyId, setConfig, paramsById]);
-
-  /** Apply only a filter (from the per-filter summary) to the current strategy */
-  const applyFilter = useCallback((f: NonNullable<RankRow["filter"]> | null) => {
-    applyFromRanking({ id: def.id, name: def.name, category: def.category, source: sourceOf(def), summary: null, filter: f });
-  }, [applyFromRanking, def]);
-
-  const goRanking = useCallback(() => {
-    setSideTab("ranking");
-    setMobileTab("ranking");
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }, []);
-
   // ─── Send the current strategy to the trading bot (/trading/Binance) ──
   const [sentPreset, setSentPreset] = useState<{ id: string; key: string } | null>(null);
   const botKey = `${def.id}|${JSON.stringify(params)}|${JSON.stringify(config)}|${csvSymbol ?? symbol}|${interval}`;
@@ -511,8 +365,33 @@ export default function KlinesPage() {
   }, [result, def, params, config, csvSymbol, symbol, interval, savedData, chartIndicators, bars, saveKey, setError, refreshSaved]);
   const savedState = justSaved === saveKey ? "just" as const : savedKeys[saveKey] ? "saved" as const : null;
 
-  // ─── Test lab (/klines/lab): this strategy / the ticked coins on many coins × timeframes ──
+  // ─── Test lab (/klines/lab): ranking, trend filters, many coins × timeframes ──
   const [labList, setLabList] = useState<number | null>(null);
+  /** The chart's data as a lab plan: same coin + timeframe, from the first evaluated bar (or the same CSV file) */
+  const chartData = useCallback((): Partial<LabPlan> | null => {
+    const src = data.source;
+    if (src?.kind === "csv") return { source: "files", files: [src.file] };
+    if (!bars.length || !LAB_TFS.includes(interval)) return null;
+    const first = bars.time[Math.min(bars.length - 1, result?.startIndex ?? Math.max(0, bars.length - (evalBars ?? bars.length)))];
+    return {
+      source: "binance", coins: [symbol], tfs: [interval], period: "custom", from: planDate(first),
+      to: src?.kind === "range" && !src.toNow ? planDate(src.end) : "",
+    };
+  }, [data.source, bars, interval, symbol, result, evalBars]);
+  /** Open the lab on the chart's data and start right away (a plan the lab cannot mirror opens without running) */
+  const runInLab = useCallback((patch: Partial<LabPlan>) => {
+    const here = chartData();
+    sendToLab({ ...(here ?? { source: "binance", coins: [csvSymbol ?? symbol] }), override: null, ...patch });
+    if (here) requestLabRun();
+    router.push("/klines/lab");
+  }, [chartData, csvSymbol, symbol, router]);
+  /** What the ranking tab did: every strategy on the chart's data, best first */
+  const rankInLab = useCallback(() => runInLab({ pick: "scope", scope: "all", filterOn: false }), [runInLab]);
+  /** Which trend filter × timeframe helps this strategy most */
+  const findFilterInLab = useCallback(
+    () => runInLab({ pick: "custom", ids: [def.id], filterOn: true, filters: HTF_CHOICES.map((c) => c.id), htfTfs: ["1d", "3d", "1w"] }),
+    [runInLab, def.id],
+  );
   /** Test only this strategy in the lab (it reads the settings made here) */
   const testInLab = useCallback((coins?: string[]) => {
     const here = csvSymbol ?? symbol;
@@ -533,8 +412,6 @@ export default function KlinesPage() {
 
   // visible on mobile when its tab is active; always visible in the desktop left column
   const leftVis = (tab: MobileTab) => cn(mobileTab === tab ? "block" : "hidden", "lg:block");
-  // visible on mobile when its tab is active; on desktop when its sidebar tab is active
-  const sideVis = (tab: SideTab) => cn(mobileTab === tab ? "block" : "hidden", sideTab === tab ? "lg:block" : "lg:hidden");
 
   return (
     <div className="min-h-dvh bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] text-foreground lg:pb-0">
@@ -699,21 +576,18 @@ export default function KlinesPage() {
           </section>
         </div>
 
-        {/* ═══ Right: strategy / ranking ═══ */}
+        {/* ═══ Right: strategy ═══ */}
         <aside className="lg:sticky lg:top-[57px] lg:max-h-[calc(100dvh-73px)] lg:self-start lg:overflow-y-auto lg:border lg:bg-card">
-          <div className="sticky top-0 z-10 hidden grid-cols-2 border-b bg-card lg:grid">
-            {(["strategy", "ranking"] as SideTab[]).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setSideTab(t)}
-                className={cn("flex h-11 items-center justify-center gap-1.5 text-xs font-medium", sideTab === t ? "border-b-2 border-primary text-foreground" : "text-muted-foreground hover:text-foreground")}
-              >
-                {t === "strategy" ? <><Faders size={14} /> กลยุทธ์</> : <><Ranking size={14} /> จัดอันดับ</>}
+          <section className={leftVis("strategy")}>
+            {/* Where the ranking tab was: the same ranking, run in the test lab on this chart's data */}
+            <div className="border-b bg-card p-2 lg:sticky lg:top-0 lg:z-10">
+              <button type="button" onClick={rankInLab} title="เปิดห้องทดสอบแล้วรันทุกกลยุทธ์บนเหรียญ + timeframe + ช่วงเวลาเดียวกับกราฟนี้"
+                className="flex h-10 w-full items-center gap-2 border px-3 text-left text-[11px] font-medium hover:border-primary hover:bg-muted/50">
+                <ListNumbers size={15} className="shrink-0 text-primary" />
+                <span className="min-w-0 flex-1 truncate">จัดอันดับทุกกลยุทธ์บนข้อมูลนี้</span>
+                <span className="flex shrink-0 items-center gap-0.5 font-normal text-muted-foreground"><Flask size={12} /> ห้องทดสอบ <CaretRight size={11} /></span>
               </button>
-            ))}
-          </div>
-          <section className={sideVis("strategy")}>
+            </div>
             <StrategyPanel
               def={def}
               params={params}
@@ -739,26 +613,29 @@ export default function KlinesPage() {
                 since: trend && trend.sinceIdx >= 0 ? bars.time[trend.sinceIdx] : null,
               }}
               onClearHtf={() => setConfig((c) => ({ ...c, htf: { ...normalizeHtf(c.htf), enabled: false } }))}
-              onFindHtf={goRanking}
+              onFindHtf={findFilterInLab}
               onSendToBot={sendToBot}
               sentPresetId={sentPreset?.key === botKey ? sentPreset.id : null}
               onSave={() => void saveStrategy()}
               saved={savedState}
             />
-            <section className="space-y-2 border-t px-4 py-4">
-              <h3 className="flex items-center gap-1.5 text-xs font-semibold"><Flask size={14} /> ทดสอบหลายเหรียญ / หลาย timeframe</h3>
+            <section className="space-y-2.5 border-t px-4 py-4">
+              <h3 className="flex items-center gap-1.5 text-xs font-semibold"><Flask size={14} /> ทดสอบ {def.name} ต่อในห้องทดสอบ</h3>
               <p className="text-[11px] leading-snug text-muted-foreground">
-                นำ <b className="text-foreground">{def.name}</b> พร้อมค่าที่ตั้งไว้ตรงนี้ ไปรันในห้องทดสอบ — เลือกเหรียญ timeframe และช่วงเวลาได้หลายค่าในรอบเดียว
+                ใช้ค่าที่ตั้งไว้ในหน้านี้ · ผลทุกรอบบันทึกไว้ให้เปิดดูย้อนหลังได้
               </p>
               <div className="grid grid-cols-2 gap-1.5">
-                <button type="button" onClick={() => testInLab()} className="flex h-9 items-center justify-center gap-1.5 bg-primary px-2 text-[11px] font-medium text-primary-foreground hover:bg-primary/90">
-                  <Flask size={13} /> ทดสอบกลยุทธ์นี้
+                <button type="button" onClick={findFilterInLab} title={`ลองตัวกรองเทรนด์ใหญ่ชุดแนะนำกับ ${def.name}`}
+                  className="flex h-9 items-center justify-center gap-1.5 border px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground">
+                  <Funnel size={13} /> หาตัวกรองที่ดีสุด
                 </button>
-                <button type="button" onClick={() => setSymOpen("multi")} className="flex h-9 items-center justify-center gap-1.5 border px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground">
-                  เลือกหลายเหรียญ…
+                <button type="button" onClick={() => testInLab()} title={`ทดสอบ ${def.name} บนหลายเหรียญ / หลาย timeframe`}
+                  className="flex h-9 items-center justify-center gap-1.5 border px-2 text-[11px] font-medium text-muted-foreground hover:text-foreground">
+                  <Flask size={13} /> หลายเหรียญ / TF
                 </button>
               </div>
-              <p className="flex flex-wrap items-center gap-x-2 text-[10px] text-muted-foreground">
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-muted-foreground">
+                <button type="button" onClick={() => setSymOpen("multi")} className="font-medium text-foreground underline-offset-2 hover:underline">เลือกหลายเหรียญ…</button>
                 <button type="button" onClick={addToLab} className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-2 hover:underline">
                   <Plus size={11} /> เพิ่มเข้ารายการทดสอบ
                 </button>
@@ -767,36 +644,6 @@ export default function KlinesPage() {
                 )}
               </p>
             </section>
-          </section>
-          <section className={sideVis("ranking")}>
-            <RankingPanel
-              rows={rank?.rows ?? null}
-              running={rankRunning}
-              progress={rankProgress}
-              stale={rankStale}
-              scope={rankScope}
-              onScope={setRankScope}
-              favorites={favorites}
-              mode={config.mode}
-              workers={ready ? getPool().size : 1}
-              barCount={bars.length}
-              currentId={def.id}
-              applied={htfCfg.enabled ? { indicator: htfCfg.indicator, interval: htfCfg.interval } : null}
-              grid={rank?.grid ?? false}
-              rankHtf={rankHtf}
-              paramsById={paramsById}
-              onRankHtf={setRankHtf}
-              tfChoices={tfChoices}
-              chartTf={interval}
-              runs={rankRuns}
-              strategies={rankDefs.length}
-              htfLoading={rankRunning && rankPending ? htf.loading : null}
-              onPickFilters={() => setPicker("filters")}
-              onRun={() => void runRanking()}
-              onCancel={cancelRanking}
-              onApply={applyFromRanking}
-              onApplyFilter={applyFilter}
-            />
           </section>
         </aside>
       </main>
@@ -816,10 +663,13 @@ export default function KlinesPage() {
               {active && <span className="absolute inset-x-6 top-0 h-0.5 bg-primary" />}
               <Icon size={20} weight={active ? "fill" : "regular"} />
               {label}
-              {tab === "ranking" && rankRunning && <span className="absolute right-[30%] top-3 size-1.5 animate-pulse rounded-full bg-warn" />}
             </button>
           );
         })}
+        <Link href="/klines/lab" className="relative flex h-16 flex-col items-center justify-center gap-1 text-[10px] font-medium text-muted-foreground">
+          <Flask size={20} />
+          ห้องทดสอบ
+        </Link>
       </nav>
 
       {/* ═══ Sheets ═══ */}
@@ -842,17 +692,6 @@ export default function KlinesPage() {
         multi
         plottableOnly
         onPick={(id) => { if (id !== def.id) setOverlayIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])); }}
-        favorites={favorites}
-        onToggleFavorite={toggleFavorite}
-      />
-      <IndicatorPicker
-        open={picker === "filters"}
-        onClose={() => setPicker(null)}
-        title="Indicator ที่ใช้เป็นตัวกรองเทรนด์ใหญ่"
-        description="เลือกได้หลายตัว — แต่ละตัวจะรันบนทุก timeframe ที่เลือก · ใช้พารามิเตอร์ที่ตั้งไว้ในแท็บกลยุทธ์"
-        selected={rankHtf.filters}
-        multi
-        onPick={(id) => setRankHtf((prev) => ({ ...prev, filters: prev.filters.includes(id) ? prev.filters.filter((x) => x !== id) : [...prev.filters, id] }))}
         favorites={favorites}
         onToggleFavorite={toggleFavorite}
       />

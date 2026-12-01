@@ -9,9 +9,9 @@ import { getIndicator, htfFits, listIndicators } from "@/lib/engine/registry";
 import { HTF_MINUTES, type BacktestConfig, type HtfInterval, type Params } from "@/lib/engine/types";
 import { fileTfMinutes } from "../../lib/batch";
 import { MAX_STORED_BARS, type StoredBarsMeta } from "../../lib/kline-store";
-import { inScope, type RankScope } from "../../ui/ranking-panel";
+import { inScope, type RankScope } from "../../lib/scope";
 
-export const LAB_TFS: Interval[] = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d"];
+export const LAB_TFS: Interval[] = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w"];
 /** Most bars one dataset is run on (memory: every worker holds a copy) — a longer period keeps the newest bars */
 export const LAB_MAX_BARS = 600_000;
 const DAY = 86_400_000;
@@ -234,3 +234,30 @@ export function sendToLab(patch: Partial<LabPlan> | ((cur: LabPlan) => Partial<L
     /* storage blocked — the lab opens with its last plan */
   }
 }
+
+// ─── "Run it right away" handed over from another page ───────────────────────
+
+const AUTORUN_KEY = "lab.autorun";
+
+/** Ask the lab to start the plan as soon as it opens (set together with `sendToLab`, just before navigating there) */
+export function requestLabRun() {
+  try {
+    window.sessionStorage.setItem(AUTORUN_KEY, "1");
+  } catch {
+    /* storage blocked — the user presses Run in the lab */
+  }
+}
+
+/** Whether a run was requested — reading it clears the request */
+export function takeLabRun(): boolean {
+  try {
+    const on = window.sessionStorage.getItem(AUTORUN_KEY) === "1";
+    window.sessionStorage.removeItem(AUTORUN_KEY);
+    return on;
+  } catch {
+    return false;
+  }
+}
+
+/** yyyy-mm-dd (UTC) — the format of the plan's custom period */
+export const planDate = (t: number) => new Date(t).toISOString().slice(0, 10);

@@ -16,7 +16,7 @@ import { loadCsvFile, loadHtfBars } from "../../lib/batch";
 import { fetchKlinesRange, normalizeKlines } from "../../lib/kline-fetch";
 import { isKeepEnabled, loadRangeStored } from "../../lib/kline-store";
 import { datasetsOf, recordSpeed, resolveWindow, strategyIds, usesStore, workOf, type LabPlan } from "./plan";
-import { getRun, newRunId, putRows, putRun, toRow, type LabDatasetState, type LabRow, type LabRun } from "./store";
+import { getRun, keepSparks, newRunId, putRows, putRun, toRow, type LabDatasetState, type LabRow, type LabRun } from "./store";
 
 /** 2017-01-01 UTC — Binance has no klines before 2017 */
 const EXCHANGE_START = Date.UTC(2017, 0, 1);
@@ -153,7 +153,7 @@ async function execute(first: LabRun, c: AbortController) {
         const outs = await pool.runMany(jobs.map((j) => j.job), (done) => at({ stage: "run", loaded: klines.length, done }, false), c.signal);
         recordSpeed("work", workOf(klines.length, run.strategies.length, ds.pairs.length), (performance.now() - t1) / 1000);
 
-        const rows: LabRow[] = outs.map((o, k) => toRow(jobs[k].s, jobs[k].f, o as BacktestSummary | Error));
+        const rows: LabRow[] = keepSparks(outs.map((o, k) => toRow(jobs[k].s, jobs[k].f, o as BacktestSummary | Error)));
         await putRows(run.id, ds.key, rows);
         const last = klines[klines.length - 1];
         await save({

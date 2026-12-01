@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { CaretDown, ChartLine } from "@phosphor-icons/react";
+import { CaretDown, ChartLine, Warning } from "@phosphor-icons/react";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 import { INTERVAL_MINUTES, type Interval } from "@/lib/types/kline";
@@ -26,12 +26,16 @@ function RowLine({ r }: { r: LabRow }) {
   );
 }
 
-/** Results of a run: by strategy, the profit ranking, by coin × timeframe, by filter. `onOpen` puts one backtest on the chart page. */
+/**
+ * Results of a run: by strategy, the ranking, by coin × timeframe, by filter. `onOpen` puts one backtest on the chart page.
+ * A run on a single dataset is a plain ranking — the views that compare datasets are left out.
+ */
 export function ResultsView({ run, sum, onOpen }: {
   run: LabRun; sum: LabSummary;
   onOpen: (s: string, f: string | null, datasetKey: string) => void;
 }) {
-  const [view, setView] = useState<View>("strategies");
+  const single = run.datasets.length === 1;
+  const [view, setView] = useState<View>(single ? "top" : "strategies");
   const [sort, setSort] = useState<StrategySort>("avg");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [matrixOf, setMatrixOf] = useState("best");
@@ -56,8 +60,16 @@ export function ResultsView({ run, sum, onOpen }: {
 
   const strategies = useMemo(() => sortStrategies(sum.perStrategy, sort), [sum.perStrategy, sort]);
   const allGreen = sum.perStrategy.filter((s) => s.profitable === s.n).length;
+  const allBeat = sum.perStrategy.filter((s) => s.beatHold === s.n).length;
+  // Buy & hold of the one dataset (each strategy starts after its own warm-up, so take the middle one)
+  const hold = useMemo(() => {
+    if (!single || !sum.done.length) return null;
+    const v = (sum.rowsIn.get(sum.done[0].key) ?? []).filter((r) => !r.f).map((r) => r.hold).sort((a, b) => a - b);
+    return v.length ? v[v.length >> 1] : null;
+  }, [single, sum]);
   const hasFilters = sum.filters.length > 0;
-  const activeView: View = view === "filters" && !hasFilters ? "strategies" : view;
+  const fallback: View = single ? "top" : "strategies";
+  const activeView: View = (view === "filters" && !hasFilters) || (single && (view === "strategies" || view === "matrix")) ? fallback : view;
 
   const cellOf = (r: string, c: string, value: (d: LabDatasetState) => HeatCell): HeatCell => {
     const d = grid.at.get(`${r}|${c}`);
@@ -71,31 +83,39 @@ export function ResultsView({ run, sum, onOpen }: {
 
   return (
     <>
-      <div className="grid grid-cols-3 gap-px border bg-border text-center">
+      <div className="grid grid-cols-2 gap-px border bg-border text-center sm:grid-cols-4">
         <div className="bg-card px-2 py-2">
-          <p className="text-[10px] text-muted-foreground">ชุดข้อมูลที่เสร็จ</p>
-          <p className="text-sm font-semibold tabular-nums">{sum.done.length}/{run.datasets.length}</p>
+          <p className="text-[10px] text-muted-foreground">{single ? "ข้อมูลที่ทดสอบ" : "ชุดข้อมูลที่เสร็จ"}</p>
+          <p className="truncate text-sm font-semibold tabular-nums">{single ? label(run.datasets[0].key) : `${sum.done.length}/${run.datasets.length}`}</p>
+          {single && sum.done[0]?.loaded && <p className="text-[10px] tabular-nums text-muted-foreground">{sum.done[0].loaded.bars.toLocaleString()} แท่ง</p>}
         </div>
         <div className="bg-card px-2 py-2">
-          <p className="text-[10px] text-muted-foreground">กำไรทุกชุดข้อมูล</p>
+          <p className="text-[10px] text-muted-foreground">{single ? "มีกำไร" : "กำไรทุกชุดข้อมูล"}</p>
           <p className="text-sm font-semibold tabular-nums">{allGreen}/{sum.perStrategy.length} กลยุทธ์</p>
         </div>
+        <div className="bg-card px-2 py-2">
+          <p className="text-[10px] text-muted-foreground">{single ? "ชนะซื้อถือ" : "ชนะซื้อถือทุกชุด"}</p>
+          <p className="text-sm font-semibold tabular-nums">{allBeat}/{sum.perStrategy.length} กลยุทธ์</p>
+          {hold !== null && <p className="text-[10px] tabular-nums text-muted-foreground">ซื้อถือ <span className={toneClass(hold)}>{fmtPct(hold, 1)}</span></p>}
+        </div>
         <div className="min-w-0 bg-card px-2 py-2">
-          <p className="text-[10px] text-muted-foreground">ครั้งที่กำไรสูงสุด</p>
+          <p className="text-[10px] text-muted-foreground">{single ? "กำไรสูงสุด" : "ครั้งที่กำไรสูงสุด"}</p>
           <p className={cn("truncate text-sm font-semibold tabular-nums", toneClass(sum.champion?.row.ret ?? 0))}>
-            {sum.champion ? `${fmtPct(sum.champion.row.ret, 0)} ${label(sum.champion.key)}` : "—"}
+            {sum.champion ? `${fmtPct(sum.champion.row.ret, 0)}${single ? "" : ` ${label(sum.champion.key)}`}` : "—"}
           </p>
           {sum.champion && <p className="truncate text-[10px] text-muted-foreground">{nameOf(sum.champion.row.s)}</p>}
         </div>
       </div>
       {sum.failed > 0 && <p className="text-[10px] text-warn">{sum.failed.toLocaleString()} รอบรันไม่ได้ (ส่วนมากข้อมูลสั้นกว่าช่วงอุ่นเครื่องของ indicator) — ไม่นับในค่าเฉลี่ย</p>}
 
-      <Segmented<View> value={activeView} onChange={setView} options={[
-        { value: "strategies", label: "กลยุทธ์" },
-        { value: "top", label: "อันดับกำไร" },
-        { value: "matrix", label: "เหรียญ × TF" },
-        ...(hasFilters ? [{ value: "filters" as const, label: "ตัวกรอง" }] : []),
-      ]} />
+      {(!single || hasFilters) && (
+        <Segmented<View> value={activeView} onChange={setView} options={[
+          ...(single ? [] : [{ value: "strategies" as const, label: "กลยุทธ์" }]),
+          { value: "top", label: "อันดับ" },
+          ...(single ? [] : [{ value: "matrix" as const, label: "เหรียญ × TF" }]),
+          ...(hasFilters ? [{ value: "filters" as const, label: "ตัวกรอง" }] : []),
+        ]} />
+      )}
 
       {activeView === "strategies" && (
         <section className="border bg-card">
@@ -196,19 +216,35 @@ export function ResultsView({ run, sum, onOpen }: {
       {activeView === "filters" && (
         <section className="border bg-card">
           <p className="border-b px-3 py-2 text-[10px] leading-snug text-muted-foreground">
-            กำไรที่เปลี่ยนไปเมื่อใส่ตัวกรอง เทียบกับไม่กรองของกลยุทธ์เดียวกันบนชุดข้อมูลเดียวกัน (เฉลี่ยทุกคู่)
+            ตัวเลขขวา = กำไรที่เปลี่ยนไปเมื่อใส่ตัวกรอง เทียบกับไม่กรองของกลยุทธ์เดียวกันบนชุดข้อมูลเดียวกัน (เฉลี่ยทุกคู่) ·
+            กด <ChartLine size={11} className="inline align-[-2px]" /> เพื่อเปิดคู่ที่ดีที่สุดของตัวกรองนั้นบนกราฟ
           </p>
           <ul className="divide-y">
             {sum.filters.map((f, i) => (
               <li key={f.f} className="flex items-center gap-2.5 px-3 py-2">
-                <span className={cn("w-5 shrink-0 text-center text-[11px] tabular-nums", i < 3 ? "font-bold" : "text-muted-foreground")}>{i + 1}</span>
-                <span className="min-w-0 flex-1">
+                <span className={cn("w-5 shrink-0 self-start pt-0.5 text-center text-[11px] tabular-nums", i < 3 ? "font-bold" : "text-muted-foreground")}>{i + 1}</span>
+                <span className="min-w-0 flex-1 space-y-0.5">
                   <span className="block truncate text-xs font-medium">{filterLabel(f.f)}</span>
                   <span className="block text-[10px] tabular-nums text-muted-foreground">
                     ดีขึ้น {f.improved.toLocaleString()}/{f.n.toLocaleString()} คู่ · กำไรเฉลี่ยเมื่อกรอง <span className={toneClass(f.avg)}>{fmtPct(f.avg, 1)}</span>
                   </span>
+                  {f.best && f.n > 1 && (
+                    <span className="block truncate text-[10px] tabular-nums text-muted-foreground">
+                      ดีสุด: {nameOf(f.best.row.s)}{!single && ` · ${label(f.best.key)}`} <span className={toneClass(f.best.row.ret)}>{fmtPct(f.best.row.ret, 1)}</span>
+                    </span>
+                  )}
+                  {f.unknown > 0.2 && (
+                    <span className="flex items-start gap-1 text-[10px] leading-snug text-warn">
+                      <Warning size={11} className="shrink-0" /> ไม่มีทิศ {Math.round(f.unknown * 100)}% ของช่วง — ช่วงนั้นไม่เปิดไม้ (ตัวกรองยังไม่มีสัญญาณ หรือข้อมูล timeframe ใหญ่ไม่พอ)
+                    </span>
+                  )}
                 </span>
-                <span className={cn("shrink-0 text-sm font-bold tabular-nums", toneClass(f.delta))}>{fmtPct(f.delta, 1)}</span>
+                <span className={cn("w-16 shrink-0 text-right text-sm font-bold tabular-nums", toneClass(f.delta))}>{fmtPct(f.delta, 1)}</span>
+                {f.best && (
+                  <button type="button" onClick={() => onOpen(f.best!.row.s, f.best!.row.f, f.best!.key)} title="เปิดคู่ที่ดีที่สุดของตัวกรองนี้บนกราฟ"
+                    aria-label={`เปิด ${nameOf(f.best.row.s)} กรอง ${filterLabel(f.f)} บนกราฟ`}
+                    className="grid size-8 shrink-0 place-items-center border text-muted-foreground hover:border-primary hover:text-foreground"><ChartLine size={14} /></button>
+                )}
               </li>
             ))}
           </ul>

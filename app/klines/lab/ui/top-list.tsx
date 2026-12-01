@@ -1,17 +1,20 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ChartLine } from "@phosphor-icons/react";
+import { ChartLine, Funnel, TrendDown, TrendUp } from "@phosphor-icons/react";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
+import { getIndicator, sourceOf } from "@/lib/engine/registry";
 import { INTERVAL_MINUTES, type Interval } from "@/lib/types/kline";
 import { fmtPct, toneClass } from "../../lib/format";
+import { Sparkline } from "../../ui/equity-chart";
+import { SourceBadge } from "../../ui/indicator-picker";
 import { baseOf } from "../lib/plan";
 import { rowKey, type LabSummary } from "../lib/results";
-import type { LabDatasetState } from "../lib/store";
+import type { LabDatasetState, LabRow } from "../lib/store";
 import { filterLabel, nameOf } from "./parts";
 
-/** One line of the profit ranking: a strategy on one coin + timeframe, or its average over the coins of a timeframe */
+/** One line of the ranking: a strategy on one coin + timeframe, or its average over the coins of a timeframe */
 interface Entry {
   id: string;
   s: string;
@@ -20,10 +23,15 @@ interface Entry {
   ret: number;
   trades: number;
   win: number;
+  pf: number;
   dd: number;
+  sharpe: number;
   /** Set for a single backtest (it can be opened on the chart) */
   dsKey: string | null;
   coin: string;
+  /** Single backtest: its row, and the return of the same strategy unfiltered on the same data */
+  row: LabRow | null;
+  base: number | null;
   /** Averages: coins it ran on / with a profit, and the worst of them */
   n: number;
   profitable: number;
@@ -32,60 +40,121 @@ interface Entry {
 
 type TfMode = "all" | "split";
 type CoinMode = "each" | "avg";
+type SetupMode = "best" | "pairs";
+type SortKey = "return" | "winRate" | "pf" | "dd" | "sharpe" | "trades";
+
+const SORTS: { value: SortKey; label: string }[] = [
+  { value: "return", label: "กำไร" },
+  { value: "winRate", label: "อัตราชนะ" },
+  { value: "pf", label: "Profit Factor" },
+  { value: "dd", label: "Drawdown ต่ำ" },
+  { value: "sharpe", label: "Sharpe" },
+  { value: "trades", label: "จำนวนเทรด" },
+];
 const PAGE = 20;
 const SECTION = 10;
 
 const tfOf = (d: LabDatasetState) => d.interval || "—";
 const coinOf = (d: LabDatasetState) => (d.symbol ? baseOf(d.symbol) : d.key.replace(/\.csv$/, ""));
 const minutes = (tf: string) => INTERVAL_MINUTES[tf as Interval] ?? Number.MAX_SAFE_INTEGER;
+const pfText = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : "∞");
 
-function Line({ e, rank, showTf, onOpen }: { e: Entry; rank: number; showTf: boolean; onOpen: (s: string, f: string | null, datasetKey: string) => void }) {
+function sortValue(e: Entry, k: SortKey): number {
+  switch (k) {
+    case "return": return e.ret;
+    case "winRate": return e.win;
+    case "pf": return Number.isFinite(e.pf) ? e.pf : 1e9;
+    case "dd": return -e.dd;
+    case "sharpe": return e.sharpe;
+    case "trades": return e.trades;
+  }
+}
+
+type Open = (s: string, f: string | null, datasetKey: string) => void;
+
+function Line({ e, rank, showTf, showCoin, showFilter, onOpen }: { e: Entry; rank: number; showTf: boolean; showCoin: boolean; showFilter: boolean; onOpen: Open }) {
+  const def = getIndicator(e.s);
+  const r = e.row;
+  const delta = e.f && e.base !== null ? e.ret - e.base : null;
   return (
-    <li className="flex items-center gap-2.5 px-3 py-1.5">
-      <span className={cn("w-5 shrink-0 text-center text-[11px] tabular-nums", rank <= 3 ? "font-bold" : "text-muted-foreground")}>{rank}</span>
-      <span className="min-w-0 flex-1">
+    <li className="flex items-center gap-2.5 px-3 py-2">
+      <span className={cn("w-5 shrink-0 self-start pt-0.5 text-center text-[11px] tabular-nums", rank <= 3 ? "font-bold" : "text-muted-foreground")}>{rank}</span>
+      <span className="min-w-0 flex-1 space-y-0.5">
         <span className="flex items-center gap-1.5">
+          {def && <SourceBadge source={sourceOf(def)} />}
           <span className="truncate text-[11px] font-semibold">{nameOf(e.s)}</span>
           {showTf && <span className="shrink-0 bg-muted px-1 text-[10px] font-medium tabular-nums">{e.tf}</span>}
-          {e.coin && <span className="shrink-0 text-[10px] font-medium text-muted-foreground">{e.coin}</span>}
+          {showCoin && e.coin && <span className="shrink-0 text-[10px] font-medium text-muted-foreground">{e.coin}</span>}
         </span>
-        <span className="block truncate text-[10px] tabular-nums text-muted-foreground">
-          {e.dsKey
-            ? <>{e.f ? `กรอง ${filterLabel(e.f)}` : "ไม่กรอง"} · {e.trades} ไม้ · ชนะ {e.win.toFixed(0)}% · DD −{e.dd.toFixed(0)}%</>
-            : <>เฉลี่ย {e.n} เหรียญ · กำไร <b className={e.profitable === e.n ? "text-up" : e.profitable === 0 ? "text-down" : "text-foreground"}>{e.profitable}/{e.n}</b>
-                {e.worst && e.n > 1 && <> · แย่สุด <span className={toneClass(e.worst.ret)}>{fmtPct(e.worst.ret, 0)}</span> {e.worst.coin}</>}
-                {e.f && ` · กรอง ${filterLabel(e.f)}`}</>}
+        {showFilter && <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-[10px] tabular-nums text-muted-foreground">
+          {e.f ? (
+            <span className="inline-flex min-w-0 max-w-full items-center gap-1 border border-primary/40 px-1 text-primary">
+              <Funnel size={9} className="shrink-0" /><span className="truncate">{filterLabel(e.f)}</span>
+            </span>
+          ) : (
+            <span className="shrink-0 border px-1">ไม่กรอง</span>
+          )}
+          {delta !== null && <span className={cn("shrink-0", toneClass(delta))}>{fmtPct(delta, 1)} จากไม่กรอง</span>}
+        </span>}
+        <span className="flex flex-wrap gap-x-2 text-[10px] tabular-nums text-muted-foreground">
+          {!r && (
+            <span>เฉลี่ย {e.n} เหรียญ · กำไร <b className={e.profitable === e.n ? "text-up" : e.profitable === 0 ? "text-down" : "text-foreground"}>{e.profitable}/{e.n}</b></span>
+          )}
+          {!r && e.worst && e.n > 1 && <span>แย่สุด <span className={toneClass(e.worst.ret)}>{fmtPct(e.worst.ret, 0)}</span> {e.worst.coin}</span>}
+          <span>ชนะ {e.win.toFixed(0)}%</span>
+          <span>PF {pfText(e.pf)}</span>
+          <span>DD −{e.dd.toFixed(0)}%</span>
+          <span>{e.trades} เทรด</span>
+          {r && r.longN > 0 && <span className="inline-flex items-center gap-0.5"><TrendUp size={10} className="text-up" /><span className={toneClass(r.longRet)}>{fmtPct(r.longRet, 0)}</span></span>}
+          {r && r.shortN > 0 && <span className="inline-flex items-center gap-0.5"><TrendDown size={10} className="text-down" /><span className={toneClass(r.shortRet)}>{fmtPct(r.shortRet, 0)}</span></span>}
         </span>
       </span>
-      <span className={cn("shrink-0 text-xs font-bold tabular-nums", toneClass(e.ret))}>{fmtPct(e.ret, 1)}</span>
-      {e.dsKey && (
-        <button type="button" onClick={() => onOpen(e.s, e.f, e.dsKey!)} title="เปิดบนกราฟ" aria-label={`เปิด ${nameOf(e.s)} ${e.coin} ${e.tf} บนกราฟ`}
-          className="grid size-7 shrink-0 place-items-center border text-muted-foreground hover:text-foreground"><ChartLine size={13} /></button>
+      {r?.sp && <span className="hidden shrink-0 sm:block"><Sparkline values={r.sp} width={64} height={20} /></span>}
+      <span className={cn("w-16 shrink-0 text-right text-xs font-bold tabular-nums", toneClass(e.ret))}>{fmtPct(e.ret, 1)}</span>
+      {e.dsKey ? (
+        <button type="button" onClick={() => onOpen(e.s, e.f, e.dsKey!)} title="เปิดบนกราฟ: ใช้กลยุทธ์ + ตัวกรองนี้ ดูจุดเข้า-ออก ปรับค่า แล้วบันทึกได้"
+          aria-label={`เปิด ${nameOf(e.s)} ${e.coin} ${e.tf} บนกราฟ`}
+          className="grid size-8 shrink-0 place-items-center border text-muted-foreground hover:border-primary hover:text-foreground"><ChartLine size={14} /></button>
+      ) : (
+        <span className="size-8 shrink-0" />
       )}
     </li>
   );
 }
 
 /**
- * Profit ranking, best first: every timeframe in one list, or one list per timeframe —
- * and, when several coins were tested, each coin on its own or the average over the coins.
+ * The ranking: every tested strategy, best first. One dataset → a plain ranking (what the chart page's ranking tab showed);
+ * several → every timeframe in one list or one list per timeframe, each coin on its own or averaged over the coins.
+ * With trend filters: the best setup of each strategy, or every strategy × filter pair.
  */
-export function TopList({ sum, onOpen }: { sum: LabSummary; onOpen: (s: string, f: string | null, datasetKey: string) => void }) {
+export function TopList({ sum, onOpen }: { sum: LabSummary; onOpen: Open }) {
   const [tfMode, setTfMode] = useState<TfMode>("all");
   const [coinMode, setCoinMode] = useState<CoinMode>("each");
+  // One strategy tested with filters = "which filter suits it" → list every pair straight away
+  const [setup, setSetup] = useState<SetupMode>(sum.perStrategy.length === 1 ? "pairs" : "best");
+  const [sort, setSort] = useState<SortKey>("return");
   const [limit, setLimit] = useState(PAGE);
   const [more, setMore] = useState<Record<string, number>>({});
 
   const tfs = useMemo(() => [...new Set(sum.done.map(tfOf))].sort((a, b) => minutes(a) - minutes(b)), [sum.done]);
   const multiCoin = useMemo(() => new Set(sum.done.map(coinOf)).size > 1, [sum.done]);
+  const multiTf = tfs.length > 1;
+  const hasFilters = sum.filters.length > 0;
+  const pairCount = useMemo(() => sum.done.reduce((n, d) => n + (sum.rowsIn.get(d.key)?.length ?? 0), 0), [sum]);
   const mode: CoinMode = multiCoin ? coinMode : "each";
+  const tfView: TfMode = multiTf ? tfMode : "all";
+  const pairs = hasFilters && mode === "each" && setup === "pairs";
 
   const entries = useMemo(() => {
     const out: Entry[] = [];
     if (mode === "each") {
       for (const d of sum.done) {
-        for (const r of sum.bestIn.get(d.key) ?? []) {
-          out.push({ id: `${r.s}|${d.key}`, s: r.s, f: r.f, tf: tfOf(d), ret: r.ret, trades: r.n, win: r.win, dd: r.dd, dsKey: d.key, coin: coinOf(d), n: 1, profitable: r.ret > 0 ? 1 : 0, worst: null });
+        for (const r of (pairs ? sum.rowsIn : sum.bestIn).get(d.key) ?? []) {
+          out.push({
+            id: `${r.s}|${d.key}|${r.f}`, s: r.s, f: r.f, tf: tfOf(d), ret: r.ret, trades: r.n, win: r.win, pf: r.pf, dd: r.dd, sharpe: r.sharpe,
+            dsKey: d.key, coin: coinOf(d), row: r, base: r.f ? sum.byKey.get(rowKey(r.s, d.key, null))?.ret ?? null : null,
+            n: 1, profitable: r.ret > 0 ? 1 : 0, worst: null,
+          });
         }
       }
     } else {
@@ -95,45 +164,65 @@ export function TopList({ sum, onOpen }: { sum: LabSummary; onOpen: (s: string, 
         for (const st of sum.perStrategy) {
           const got = sets
             .map((d) => ({ d, r: sum.byKey.get(rowKey(st.s, d.key, st.f)) ?? sum.byKey.get(rowKey(st.s, d.key, null)) }))
-            .filter((x): x is { d: LabDatasetState; r: NonNullable<typeof x.r> } => !!x.r);
+            .filter((x): x is { d: LabDatasetState; r: LabRow } => !!x.r);
           if (!got.length) continue;
-          const avg = (f: (x: (typeof got)[number]) => number) => got.reduce((a, x) => a + f(x), 0) / got.length;
+          const avg = (f: (r: LabRow) => number) => got.reduce((a, x) => a + f(x.r), 0) / got.length;
+          const finite = got.filter((x) => Number.isFinite(x.r.pf));
           const worst = got.reduce((a, x) => (x.r.ret < a.r.ret ? x : a));
           out.push({
-            id: `${st.s}|${tf}`, s: st.s, f: st.f, tf, ret: avg((x) => x.r.ret), trades: Math.round(avg((x) => x.r.n)), win: avg((x) => x.r.win), dd: avg((x) => x.r.dd),
-            dsKey: null, coin: "", n: got.length, profitable: got.filter((x) => x.r.ret > 0).length, worst: { coin: coinOf(worst.d), ret: worst.r.ret },
+            id: `${st.s}|${tf}`, s: st.s, f: st.f, tf, ret: avg((r) => r.ret), trades: Math.round(avg((r) => r.n)), win: avg((r) => r.win),
+            pf: finite.length ? finite.reduce((a, x) => a + x.r.pf, 0) / finite.length : Infinity, dd: avg((r) => r.dd), sharpe: avg((r) => r.sharpe),
+            dsKey: null, coin: "", row: null, base: null,
+            n: got.length, profitable: got.filter((x) => x.r.ret > 0).length, worst: { coin: coinOf(worst.d), ret: worst.r.ret },
           });
         }
       }
     }
-    return out.sort((a, b) => b.ret - a.ret);
-  }, [sum, tfs, mode]);
+    return out.sort((a, b) => sortValue(b, sort) - sortValue(a, sort) || b.ret - a.ret);
+  }, [sum, tfs, mode, pairs, sort]);
 
   const byTf = useMemo(() => tfs.map((tf) => ({ tf, list: entries.filter((e) => e.tf === tf) })), [tfs, entries]);
+  const reset = () => { setLimit(PAGE); setMore({}); };
 
   return (
     <section className="space-y-3">
       <div className="space-y-2 border bg-card p-3">
-        <div className={cn("grid gap-2", multiCoin && "sm:grid-cols-2")}>
-          <Segmented<TfMode> size="sm" aria-label="Timeframe" value={tfMode} onChange={(v) => { setTfMode(v); setLimit(PAGE); }}
-            options={[{ value: "all", label: `รวมทุก timeframe (${tfs.length})` }, { value: "split", label: "แยกตาม timeframe" }]} />
-          {multiCoin && (
-            <Segmented<CoinMode> size="sm" aria-label="เหรียญ" value={coinMode} onChange={(v) => { setCoinMode(v); setLimit(PAGE); }}
-              options={[{ value: "each", label: "แยกแต่ละเหรียญ" }, { value: "avg", label: "เฉลี่ยทุกเหรียญ" }]} />
-          )}
+        {(multiTf || multiCoin || hasFilters) && (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {multiTf && (
+              <Segmented<TfMode> size="sm" aria-label="Timeframe" value={tfMode} onChange={(v) => { setTfMode(v); reset(); }}
+                options={[{ value: "all", label: `รวมทุก timeframe (${tfs.length})` }, { value: "split", label: "แยกตาม timeframe" }]} />
+            )}
+            {multiCoin && (
+              <Segmented<CoinMode> size="sm" aria-label="เหรียญ" value={coinMode} onChange={(v) => { setCoinMode(v); reset(); }}
+                options={[{ value: "each", label: "แยกแต่ละเหรียญ" }, { value: "avg", label: "เฉลี่ยทุกเหรียญ" }]} />
+            )}
+            {hasFilters && mode === "each" && (
+              <Segmented<SetupMode> size="sm" aria-label="การตั้งค่าที่แสดง" value={setup} onChange={(v) => { setSetup(v); reset(); }}
+                options={[{ value: "best", label: "ดีสุดต่อกลยุทธ์" }, { value: "pairs", label: `ทุกคู่ ${pairCount.toLocaleString()}` }]} />
+            )}
+          </div>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="min-w-0 flex-1 basis-56 text-[10px] leading-snug text-muted-foreground">
+            {mode === "avg"
+              ? "1 แถว = กลยุทธ์ 1 ตัวใน timeframe นั้น เฉลี่ยทุกเหรียญที่ทดสอบ"
+              : pairs
+                ? "1 แถว = กลยุทธ์ + ตัวกรอง 1 คู่ (รวมแบบไม่กรอง) บนชุดข้อมูลเดียว"
+                : `1 แถว = กลยุทธ์ 1 ตัวบนชุดข้อมูลเดียว${hasFilters ? " ด้วยการตั้งค่าที่กำไรสูงสุด (กรองหรือไม่กรอง)" : ""}`}
+            {mode === "each" && <> · กด <ChartLine size={11} className="inline align-[-2px]" /> เพื่อใช้กลยุทธ์นั้นบนกราฟ</>}
+          </p>
+          <select value={sort} onChange={(e) => { setSort(e.target.value as SortKey); reset(); }} aria-label="เรียงตาม"
+            className="h-8 shrink-0 border bg-background px-2 text-[11px] outline-none focus:border-ring">
+            {SORTS.map((s) => <option key={s.value} value={s.value}>เรียงตาม: {s.label}</option>)}
+          </select>
         </div>
-        <p className="text-[10px] leading-snug text-muted-foreground">
-          เรียงจากกำไรสูงสุดลงมา ·{" "}
-          {mode === "each"
-            ? "1 แถว = กลยุทธ์ 1 ตัวบนเหรียญ + timeframe เดียว (การตั้งค่าที่ดีที่สุดของมันในชุดนั้น) · กด ไอคอนกราฟ เพื่อเปิดบนกราฟ"
-            : "1 แถว = กลยุทธ์ 1 ตัวใน timeframe นั้น เฉลี่ยทุกเหรียญที่ทดสอบ"}
-        </p>
       </div>
 
-      {tfMode === "all" ? (
+      {tfView === "all" ? (
         <div className="border bg-card">
           <ol className="divide-y">
-            {entries.slice(0, limit).map((e, i) => <Line key={e.id} e={e} rank={i + 1} showTf onOpen={onOpen} />)}
+            {entries.slice(0, limit).map((e, i) => <Line key={e.id} e={e} rank={i + 1} showTf={multiTf} showCoin={multiCoin} showFilter={hasFilters} onOpen={onOpen} />)}
           </ol>
           {entries.length > limit && (
             <button type="button" onClick={() => setLimit((n) => n + PAGE)} className="h-10 w-full border-t text-[11px] text-muted-foreground hover:text-foreground">
@@ -145,16 +234,16 @@ export function TopList({ sum, onOpen }: { sum: LabSummary; onOpen: (s: string, 
         <div className={cn("grid gap-3", byTf.length > 1 && "xl:grid-cols-2")}>
           {byTf.map(({ tf, list }) => {
             const shown = more[tf] ?? SECTION;
-            const best = list[0];
+            const top = list.reduce<number | null>((m, e) => (m === null || e.ret > m ? e.ret : m), null);
             return (
               <div key={tf} className="self-start border bg-card">
                 <p className="flex items-baseline gap-2 border-b bg-muted/40 px-3 py-1.5 text-[11px]">
                   <b className="text-xs tabular-nums">{tf}</b>
                   <span className="text-muted-foreground">{list.length.toLocaleString()} แถว · กำไร {list.filter((e) => e.ret > 0).length.toLocaleString()}</span>
-                  {best && <span className={cn("ml-auto font-semibold tabular-nums", toneClass(best.ret))}>สูงสุด {fmtPct(best.ret, 1)}</span>}
+                  {top !== null && <span className={cn("ml-auto font-semibold tabular-nums", toneClass(top))}>สูงสุด {fmtPct(top, 1)}</span>}
                 </p>
                 <ol className="divide-y">
-                  {list.slice(0, shown).map((e, i) => <Line key={e.id} e={e} rank={i + 1} showTf={false} onOpen={onOpen} />)}
+                  {list.slice(0, shown).map((e, i) => <Line key={e.id} e={e} rank={i + 1} showTf={false} showCoin={multiCoin} showFilter={hasFilters} onOpen={onOpen} />)}
                 </ol>
                 {list.length > shown && (
                   <button type="button" onClick={() => setMore((m) => ({ ...m, [tf]: shown + SECTION }))} className="h-9 w-full border-t text-[11px] text-muted-foreground hover:text-foreground">

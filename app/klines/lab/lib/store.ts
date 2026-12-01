@@ -25,14 +25,50 @@ export interface LabRow {
   shortRet: number;
   longN: number;
   shortN: number;
+  /** Share (0–1) of the evaluated bars where the filter had no direction — filtered rows only */
+  u?: number;
+  /** Short equity curve, % — kept for the unfiltered run and the best setup of each strategy (see `keepSparks`) */
+  sp?: number[];
+}
+
+const SPARK_POINTS = 24;
+
+function shortSpark(v: number[]): number[] | undefined {
+  if (v.length < 2) return undefined;
+  const out: number[] = [];
+  for (let i = 0; i < SPARK_POINTS; i++) out.push(Math.round(v[Math.round((i * (v.length - 1)) / (SPARK_POINTS - 1))] * 10) / 10);
+  return out;
 }
 
 export function toRow(s: string, f: string | null, out: BacktestSummary | Error): LabRow {
   if (out instanceof Error) return { s, f, e: out.message, ret: 0, n: 0, win: 0, pf: 0, dd: 0, sharpe: 0, hold: 0, longRet: 0, shortRet: 0, longN: 0, shortN: 0 };
+  const h = out.htf;
+  const known = h ? h.bullBars + h.bearBars + h.unknownBars : 0;
   return {
+    ...(f && h && known > 0 && h.unknownBars > 0 ? { u: Math.round((h.unknownBars / known) * 1000) / 1000 } : {}),
+    ...(out.spark?.length ? { sp: shortSpark(out.spark) } : {}),
     s, f, ret: out.totalReturnPct, n: out.totalTrades, win: out.winRate, pf: out.profitFactor, dd: out.maxDrawdownPct, sharpe: out.sharpeRatio,
     hold: out.buyAndHoldPct, longRet: out.long.returnPct, shortRet: out.short.returnPct, longN: out.long.trades, shortN: out.short.trades,
   };
+}
+
+/**
+ * A run with trend filters has dozens of rows per strategy on every dataset — the sparkline is kept only
+ * for the rows the lists show first: the unfiltered run and the most profitable setup of each strategy.
+ */
+export function keepSparks(rows: LabRow[]): LabRow[] {
+  const best = new Map<string, LabRow>();
+  for (const r of rows) {
+    if (r.e) continue;
+    const cur = best.get(r.s);
+    if (!cur || r.ret > cur.ret) best.set(r.s, r);
+  }
+  return rows.map((r) => {
+    if (!r.sp || !r.f || best.get(r.s) === r) return r;
+    const { sp: _sp, ...rest } = r;
+    void _sp;
+    return rest;
+  });
 }
 
 export interface LabDatasetState extends LabDataset {

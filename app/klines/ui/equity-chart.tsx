@@ -70,7 +70,7 @@ export function EquityChart({ curve, benchmark, height = 180 }: Props) {
   );
 }
 
-/** Tiny sparkline for ranking rows */
+/** Tiny sparkline for the lab's ranking rows */
 export function Sparkline({ values, width = 72, height = 22 }: { values: number[]; width?: number; height?: number }) {
   if (values.length < 2) return <svg width={width} height={height} />;
   const max = Math.max(...values, 0);

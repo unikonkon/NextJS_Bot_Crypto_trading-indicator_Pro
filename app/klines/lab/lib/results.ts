@@ -27,6 +27,10 @@ export interface FilterStat {
   /** Average change of the return against the unfiltered run of the same strategy on the same dataset */
   delta: number;
   avg: number;
+  /** Most profitable strategy × dataset with this filter */
+  best: { row: LabRow; key: string } | null;
+  /** Average share (0–1) of the evaluated bars where the filter had no direction (too little higher-timeframe history) */
+  unknown: number;
 }
 
 export interface LabSummary {
@@ -35,6 +39,8 @@ export interface LabSummary {
   byKey: Map<string, LabRow>;
   /** Dataset → the best setup of every strategy, best first */
   bestIn: Map<string, LabRow[]>;
+  /** Dataset → every row that ran (each strategy unfiltered and with each filter) */
+  rowsIn: Map<string, LabRow[]>;
   perStrategy: StrategyStat[];
   filters: FilterStat[];
   champion: { row: LabRow; key: string } | null;
@@ -48,14 +54,18 @@ export function summarize(run: LabRun, rows: Map<string, LabRow[]>): LabSummary 
   if (!done.length) return null;
   const byKey = new Map<string, LabRow>();
   const bestIn = new Map<string, LabRow[]>();
+  const rowsIn = new Map<string, LabRow[]>();
   const groups = new Map<string, { s: string; f: string | null; items: { key: string; row: LabRow }[] }>();
   let champion: LabSummary["champion"] = null;
   let failed = 0;
 
   for (const d of done) {
     const top = new Map<string, LabRow>();
+    const ok: LabRow[] = [];
+    rowsIn.set(d.key, ok);
     for (const r of rows.get(d.key)!) {
       if (r.e) { failed++; continue; }
+      ok.push(r);
       byKey.set(rowKey(r.s, d.key, r.f), r);
       const gk = `${r.s}|${r.f}`;
       const g = groups.get(gk);
@@ -92,36 +102,41 @@ export function summarize(run: LabRun, rows: Map<string, LabRow[]>): LabSummary 
   }
 
   const filters: FilterStat[] = [];
-  const byFilter = new Map<string, { n: number; improved: number; delta: number; sum: number }>();
+  const byFilter = new Map<string, { n: number; improved: number; delta: number; sum: number; unknown: number; best: FilterStat["best"] }>();
   for (const g of groups.values()) {
     if (!g.f) continue;
     let st = byFilter.get(g.f);
-    if (!st) { st = { n: 0, improved: 0, delta: 0, sum: 0 }; byFilter.set(g.f, st); }
+    if (!st) { st = { n: 0, improved: 0, delta: 0, sum: 0, unknown: 0, best: null }; byFilter.set(g.f, st); }
     for (const { key, row } of g.items) {
       const b = byKey.get(rowKey(row.s, key, null));
       if (!b) continue;
       st.n++;
       st.sum += row.ret;
       st.delta += row.ret - b.ret;
+      st.unknown += row.u ?? 0;
       if (row.ret > b.ret) st.improved++;
+      if (!st.best || row.ret > st.best.row.ret) st.best = { row, key };
     }
   }
-  for (const [f, st] of byFilter) if (st.n) filters.push({ f, n: st.n, improved: st.improved, delta: st.delta / st.n, avg: st.sum / st.n });
+  for (const [f, st] of byFilter) if (st.n) filters.push({ f, n: st.n, improved: st.improved, delta: st.delta / st.n, avg: st.sum / st.n, best: st.best, unknown: st.unknown / st.n });
   filters.sort((a, b) => b.delta - a.delta);
 
-  return { done, byKey, bestIn, perStrategy, filters, champion, failed };
+  return { done, byKey, bestIn, rowsIn, perStrategy, filters, champion, failed };
 }
 
-export type StrategySort = "avg" | "worst" | "profitable" | "dd";
+export type StrategySort = "avg" | "worst" | "profitable" | "win" | "dd" | "trades";
 
 export const STRATEGY_SORTS: { value: StrategySort; label: string }[] = [
   { value: "avg", label: "กำไรเฉลี่ย" },
   { value: "profitable", label: "จำนวนชุดที่กำไร" },
   { value: "worst", label: "ชุดที่แย่สุด (เสียน้อยสุด)" },
+  { value: "win", label: "อัตราชนะ" },
   { value: "dd", label: "Drawdown ต่ำ" },
+  { value: "trades", label: "จำนวนเทรด" },
 ];
 
 export function sortStrategies(list: StrategyStat[], by: StrategySort): StrategyStat[] {
-  const v = (s: StrategyStat) => (by === "avg" ? s.avg : by === "worst" ? s.worst.ret : by === "profitable" ? s.profitable / s.n : -s.dd);
+  const v = (s: StrategyStat) =>
+    by === "avg" ? s.avg : by === "worst" ? s.worst.ret : by === "profitable" ? s.profitable / s.n : by === "win" ? s.win : by === "trades" ? s.trades : -s.dd;
   return [...list].sort((a, b) => v(b) - v(a) || b.avg - a.avg);
 }

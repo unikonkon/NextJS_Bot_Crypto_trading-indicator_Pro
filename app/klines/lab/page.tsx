@@ -8,8 +8,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  ArrowLeft, BookmarkSimple, ChartLine, Check, CircleNotch, Clock, ClockCounterClockwise, Database, FileCsv, Flask, Funnel, GearSix,
-  Lightning, Play, Plus, Stop, Trash, Warning, X,
+  ArrowLeft, BookmarkSimple, CaretDown, ChartLine, Check, CircleNotch, Clock, ClockCounterClockwise, Database, FileCsv, Flask, Funnel, GearSix,
+  Lightning, ListBullets, Play, Plus, Stop, Trash, Warning, X,
 } from "@phosphor-icons/react";
 import type { CsvFileInfo } from "@/app/api/dataShowUI/route";
 import { Button } from "@/components/ui/button";
@@ -19,20 +19,21 @@ import { cn } from "@/lib/utils";
 import { HTF_CHOICES, htfBest } from "@/lib/engine/htf";
 import { categoriesInUse, getIndicator, listIndicators, normalizeParams, sourcesInUse } from "@/lib/engine/registry";
 import {
-  CATEGORY_LABELS, DEFAULT_CONFIG, HTF_INTERVALS, HTF_LABELS, SOURCE_LABELS,
+  CATEGORY_LABELS, DEFAULT_CONFIG, HTF_INTERVALS, HTF_LABELS, HTF_MINUTES, SOURCE_LABELS,
   type BacktestConfig, type Category, type HtfInterval, type Params, type Source, type StopRule,
 } from "@/lib/engine/types";
 import { requestOpenSetup } from "@/lib/saved/strategies";
-import type { Interval } from "@/lib/types/kline";
+import { INTERVAL_MINUTES, type Interval } from "@/lib/types/kline";
 import { fmtDate, fmtDays } from "../lib/format";
 import { KEEP_BARS_KEY, listStoredBars, MAX_STORED_BARS, type StoredBarsMeta } from "../lib/kline-store";
 import { SYMBOL_CATEGORIES } from "../lib/symbols";
 import { useLocalState } from "../lib/use-local-state";
+import { IndicatorList } from "../ui/indicator-info";
 import { IndicatorPicker } from "../ui/indicator-picker";
-import { inScope, type RankScope } from "../ui/ranking-panel";
+import { inScope, type RankScope } from "../lib/scope";
 import { SymbolPicker } from "../ui/symbol-picker";
 import {
-  baseOf, datasetLabel, DEFAULT_PLAN, estimateSeconds, LAB_MAX_BARS, LAB_TFS, PERIODS, PLAN_KEY, readSpeed, sizeOf, usesStore, workOf,
+  baseOf, datasetLabel, DEFAULT_PLAN, estimateSeconds, LAB_MAX_BARS, LAB_TFS, PERIODS, PLAN_KEY, readSpeed, sizeOf, takeLabRun, usesStore, workOf,
   type LabPlan, type LabSpeed,
 } from "./lib/plan";
 import { summarize } from "./lib/results";
@@ -43,12 +44,40 @@ import { ResultsView } from "./ui/results";
 
 const TOP = SYMBOL_CATEGORIES[0].coins.map((c) => `${c}USDT`);
 const REC_FILTERS = HTF_CHOICES.map((c) => c.id);
+/** Timeframes where a recommended filter did best */
+const REC_HTF = new Set<HtfInterval>(HTF_CHOICES.map((c) => c.best));
 const noSubscribe = () => () => {};
 
 const MODE_LABEL = { long: "Long อย่างเดียว", short: "Short อย่างเดียว", both: "Long + Short" } as const;
 const stopText = (label: string, r: StopRule) => `${label} ${r.kind === "none" ? "ปิด" : r.kind === "pct" ? `${r.value}%` : `${r.value}×ATR`}`;
 const settingsText = (c: BacktestConfig) =>
   `${MODE_LABEL[c.mode]} · ${stopText("SL", c.stopLoss)} · ${stopText("TP", c.takeProfit)}${c.trailing.kind !== "none" ? ` · ${stopText("Trailing", c.trailing)}` : ""} · ค่าธรรมเนียม ${c.feesPct}%`;
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
+ * Start the stored plan without waiting for the page's state: used when another page asked for a run
+ * ("rank every strategy on this chart") — the plan it wrote is in localStorage before this page hydrates.
+ */
+async function startStoredPlan(): Promise<string> {
+  const plan: LabPlan = { ...DEFAULT_PLAN, ...readJson<Partial<LabPlan>>(PLAN_KEY, {}) };
+  const csvFiles: CsvFileInfo[] = plan.source === "files"
+    ? await fetch("/api/dataShowUI").then((r) => r.json()).then((f: unknown) => (Array.isArray(f) ? (f as CsvFileInfo[]) : [])).catch(() => [])
+    : [];
+  return startLabRun(plan, {
+    favorites: readJson<string[]>("klines.favorites", []),
+    params: { ...readJson<Record<string, Params>>("klines.params", {}), ...(plan.override?.params ?? {}) },
+    config: plan.override?.config ?? { ...DEFAULT_CONFIG, ...readJson<Partial<BacktestConfig>>("klines.config", {}) },
+    csvFiles,
+  });
+}
 
 /** Whether the indicator's settings differ from its defaults */
 function isTuned(id: string, params: Record<string, Params>): boolean {
@@ -94,10 +123,12 @@ export default function LabPage() {
   const [favorites, setFavorites] = useLocalState<string[]>("klines.favorites", []);
   const [chartSymbol] = useLocalState("klines.symbol", "BTCUSDT");
   const [chartStrategy] = useLocalState("klines.strategy", "supertrend");
+  const [chartInterval] = useLocalState<Interval>("klines.interval", "1h");
   const [keepOn] = useLocalState(KEEP_BARS_KEY, true);
   const lab = useSyncExternalStore(subscribeLab, getLabState, getLabServerState);
 
   const [open, setOpen] = useState<number | null>(1);
+  const [showDefs, setShowDefs] = useState(false);
   const [picker, setPicker] = useState<null | "coins" | "strategies" | "filters">(null);
   const [csvFiles, setCsvFiles] = useState<CsvFileInfo[]>([]);
   const [local, setLocal] = useState<{ stored: StoredBarsMeta[]; runs: LabRun[] }>({ stored: [], runs: [] });
@@ -135,10 +166,23 @@ export default function LabPage() {
     s === "all" ? "ทั้งหมด" : s === "fav" ? "★ โปรด" : s in SOURCE_LABELS ? SOURCE_LABELS[s as Source].split(" · ")[0] : CATEGORY_LABELS[s as Category];
   const scopeCount = (s: RankScope) => listIndicators().filter((d) => inScope(d, s, favorites)).length;
   const period = PERIODS.find((x) => x.id === plan.period);
+  const periodText = plan.period === "custom" && size.window
+    ? `${fmtDate(size.window.start, true).split(",")[0]} → ${size.window.toNow ? "ปัจจุบัน" : fmtDate(size.window.end, true).split(",")[0]}`
+    : period?.label;
   const files = plan.source === "files";
   const cutSets = size.sets.filter((s) => s.cut).length;
   const unstored = size.sets.filter((s) => !s.file && !usesStore(s, true)).length;
   const noFilterSets = plan.filterOn ? size.sets.filter((s) => s.pairs.length === 0).length : 0;
+  // Filter × timeframe pairs left out because the filter's own built-in larger-timeframe filter could not add anything there
+  const skippedPairs = useMemo(() => {
+    if (!plan.filterOn) return 0;
+    const ids = plan.filters.filter((id) => !!getIndicator(id));
+    return size.sets.reduce((n, s) => {
+      const tf = INTERVAL_MINUTES[s.interval as Interval];
+      if (!tf || !s.symbol) return n;
+      return n + ids.length * plan.htfTfs.filter((t) => HTF_MINUTES[t] > tf).length - s.pairs.length;
+    }, 0);
+  }, [plan.filterOn, plan.filters, plan.htfTfs, size.sets]);
   const level = size.runs > 100_000 ? "ใหญ่มาก" : size.runs > 20_000 ? "ใหญ่" : size.runs > 2_000 ? "กลาง" : "เล็ก";
   const ready = size.sets.length > 0 && size.strategies.length > 0;
   const missing = [
@@ -146,7 +190,11 @@ export default function LabPage() {
     !size.strategies.length && "กลยุทธ์",
   ].filter(Boolean).join(" · ");
   const chartName = nameOf(chartStrategy);
+  const chartTf: Interval = LAB_TFS.includes(chartInterval) ? chartInterval : "1h";
+  const chartLabel = `${baseOf(chartSymbol)} ${chartTf}`;
   const presets: { label: string; hint: string; plan: Partial<LabPlan> }[] = [
+    { label: "จัดอันดับทุกกลยุทธ์บนกราฟนี้", hint: `${chartLabel} · ${scopeCount("all")} กลยุทธ์`, plan: { source: "binance", coins: [chartSymbol], tfs: [chartTf], pick: "scope", scope: "all", filterOn: false } },
+    { label: "หาตัวกรองให้กลยุทธ์บนกราฟ", hint: `${chartName} · ${chartLabel} × ตัวกรองแนะนำ`, plan: { source: "binance", coins: [chartSymbol], tfs: [chartTf], pick: "custom", ids: [chartStrategy], filterOn: true, filters: REC_FILTERS, htfTfs: ["1d", "3d", "1w"] } },
     { label: "หา timeframe ของกลยุทธ์บนกราฟ", hint: `${chartName} × 7 TF`, plan: { source: "binance", coins: [chartSymbol], tfs: ["5m", "15m", "30m", "1h", "2h", "4h", "1d"], pick: "custom", ids: [chartStrategy], filterOn: false } },
     { label: "จัดอันดับทุกกลยุทธ์ 3 TF", hint: `${baseOf(chartSymbol)} · 5m · 15m · 1h`, plan: { source: "binance", coins: [chartSymbol], tfs: ["5m", "15m", "1h"], pick: "scope", scope: "all", filterOn: false } },
     { label: "กลยุทธ์บนกราฟ × หลายเหรียญ", hint: "Top 10 × 1h · 4h", plan: { source: "binance", coins: TOP.slice(0, 10), tfs: ["1h", "4h"], pick: "custom", ids: [chartStrategy], filterOn: false } },
@@ -210,6 +258,18 @@ export default function LabPage() {
       setError(err instanceof Error ? err.message : String(err));
     }
   };
+  // Another page asked for this plan to run right away (e.g. "rank every strategy" on the chart page)
+  useEffect(() => {
+    if (!takeLabRun()) return;
+    startStoredPlan()
+      .then((id) => {
+        setViewId(id);
+        setOpen(null);
+        requestAnimationFrame(() => resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
+  }, []);
+
   const resume = async () => {
     if (!run) return;
     setError(null);
@@ -293,7 +353,7 @@ export default function LabPage() {
           <Step n={1} title="ข้อมูลที่ใช้ทดสอบ" open={open === 1} onToggle={() => setOpen(open === 1 ? null : 1)}
             summary={files
               ? <><b className="text-foreground">{size.sets.length} ไฟล์ CSV</b>{size.sets.length > 0 && ` (${size.sets.slice(0, 6).map(datasetLabel).join(" · ")}${size.sets.length > 6 ? ` +${size.sets.length - 6}` : ""})`}</>
-              : <><b className="text-foreground">{plan.coins.length} เหรียญ</b> ({plan.coins.slice(0, 4).map(baseOf).join(", ") || "—"}{plan.coins.length > 4 && ` +${plan.coins.length - 4}`}) × <b className="text-foreground">{plan.tfs.length} TF</b> ({LAB_TFS.filter((t) => plan.tfs.includes(t)).join(" · ") || "—"}) × <b className="text-foreground">{period?.label}</b> = {size.sets.length} ชุดข้อมูล</>}>
+              : <><b className="text-foreground">{plan.coins.length} เหรียญ</b> ({plan.coins.slice(0, 4).map(baseOf).join(", ") || "—"}{plan.coins.length > 4 && ` +${plan.coins.length - 4}`}) × <b className="text-foreground">{plan.tfs.length} TF</b> ({LAB_TFS.filter((t) => plan.tfs.includes(t)).join(" · ") || "—"}) × <b className="text-foreground">{periodText}</b> = {size.sets.length} ชุดข้อมูล</>}>
             <Segmented<LabPlan["source"]> size="sm" value={plan.source} onChange={(source) => set({ source })}
               options={[{ value: "binance", label: "โหลดจาก Binance" }, { value: "files", label: `ไฟล์ CSV (${csvFiles.length})` }]} />
 
@@ -347,7 +407,7 @@ export default function LabPage() {
 
                 <div className="space-y-1.5">
                   <Label>Timeframe ของแท่งเทียน <span className="text-muted-foreground">{plan.tfs.length} ค่า</span></Label>
-                  <div className="grid grid-cols-6 gap-1">
+                  <div className="grid grid-cols-7 gap-1">
                     {LAB_TFS.map((tf) => (
                       <button key={tf} type="button" aria-pressed={plan.tfs.includes(tf)} onClick={() => set({ tfs: toggle(plan.tfs, tf) })}
                         className={cn("h-8 border text-[11px] font-medium tabular-nums transition-colors",
@@ -435,6 +495,28 @@ export default function LabPage() {
                 </div>
               </div>
             )}
+            {/* Which strategies those are, each with its explanation */}
+            <div className={cn("border", showDefs && "border-primary/50")}>
+              <button type="button" aria-expanded={showDefs} onClick={() => setShowDefs((v) => !v)} disabled={size.strategies.length === 0}
+                className="flex h-9 w-full items-center gap-2 px-3 text-left text-[11px] font-medium hover:bg-muted/50 disabled:opacity-40">
+                <ListBullets size={14} className="shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">ดูความหมายของกลยุทธ์ทั้ง {size.strategies.length} ตัว</span>
+                <CaretDown size={12} className={cn("shrink-0 text-muted-foreground transition-transform", showDefs && "rotate-180")} />
+              </button>
+              {showDefs && (
+                <>
+                  <p className="border-t px-3 py-1.5 text-[10px] text-muted-foreground">แตะชื่อเพื่อดูว่ากลยุทธ์นั้นซื้อ-ขายเมื่อไร</p>
+                  <IndicatorList
+                    key={`${plan.pick}-${plan.scope}`}
+                    className="max-h-[50vh] overflow-y-auto border-t lg:max-h-[360px]"
+                    items={size.strategies.flatMap((id) => {
+                      const def = getIndicator(id);
+                      return def ? [{ def, params: params[id] ? normalizeParams(def, params[id]) : undefined, tag: id === chartStrategy ? "บนกราฟ" : undefined }] : [];
+                    })}
+                  />
+                </>
+              )}
+            </div>
             <div className="space-y-1 border-l-2 border-primary/50 px-2 py-1 text-[10px] leading-snug text-muted-foreground">
               {plan.override ? (
                 <p className="flex items-start gap-1.5">
@@ -481,15 +563,33 @@ export default function LabPage() {
                   </div>
                 </div>
                 <div className="space-y-1.5">
-                  <Label>Timeframe ของตัวกรอง <span className="text-muted-foreground">ต้องใหญ่กว่าแท่งเทียนที่ทดสอบ</span></Label>
-                  <div className="grid grid-cols-5 gap-1">
-                    {HTF_INTERVALS.map((t) => (
-                      <button key={t} type="button" aria-pressed={plan.htfTfs.includes(t)} onClick={() => set({ htfTfs: toggle(plan.htfTfs, t) })}
-                        className={cn("h-8 border text-[11px] font-medium", plan.htfTfs.includes(t) ? "border-primary bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>{HTF_LABELS[t]}</button>
-                    ))}
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <Label>Timeframe ของตัวกรอง <span className="text-muted-foreground">ต้องใหญ่กว่าแท่งเทียนที่ทดสอบ</span></Label>
+                    <span className="flex gap-1">
+                      <Chip on={plan.htfTfs.length === HTF_INTERVALS.length} onClick={() => set({ htfTfs: [...HTF_INTERVALS] })}>ทั้งหมด</Chip>
+                      <Chip onClick={() => set({ htfTfs: HTF_INTERVALS.filter((t) => REC_HTF.has(t)) })}>★ แนะนำ</Chip>
+                    </span>
                   </div>
+                  <div className="grid grid-cols-5 gap-1">
+                    {HTF_INTERVALS.map((t) => {
+                      const on = plan.htfTfs.includes(t);
+                      return (
+                        <button key={t} type="button" aria-pressed={on} onClick={() => set({ htfTfs: toggle(plan.htfTfs, t) })}
+                          className={cn("relative h-8 border text-[11px] font-medium", on ? "border-primary bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground")}>
+                          {HTF_LABELS[t]}
+                          {REC_HTF.has(t) && <span className={cn("absolute right-0.5 top-0 text-[8px]", on ? "text-primary-foreground" : "text-warn")}>★</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[10px] text-muted-foreground">★ = timeframe ที่ตัวกรองชุดแนะนำทำกำไรมากสุด (ดูที่ป้ายของแต่ละตัวกรองด้านบน)</p>
                 </div>
                 {noFilterSets > 0 && <p className="text-[10px] text-warn">{noFilterSets} ชุดข้อมูลไม่มีตัวกรองที่ใช้ได้ (TF ไม่เล็กกว่าตัวกรอง) — ชุดนั้นรันแบบไม่กรองอย่างเดียว</p>}
+                {skippedPairs > 0 && <p className="text-[10px] text-muted-foreground">ข้าม {skippedPairs.toLocaleString()} คู่ที่ตัวกรองมีตัวกรองในตัวอยู่แล้ว และใช้กับ timeframe นั้นไม่ได้</p>}
+                <p className="border-l-2 border-primary/50 px-2 py-1 text-[10px] leading-snug text-muted-foreground">
+                  ตัวกรองให้เปิดไม้ได้เฉพาะฝั่งเดียวกับทิศของมันบน timeframe ใหญ่ · ทิศ = สัญญาณล่าสุด (หลังซื้อ = Long ได้ · หลังขาย = Short ได้) ส่วนตัวที่ “ออกเอง” ใช้ฝั่งที่ถืออยู่ ·
+                  ใช้เฉพาะแท่ง timeframe ใหญ่ที่ปิดแล้ว · พารามิเตอร์ของตัวกรองตามที่ตั้งไว้ที่หน้ากราฟ
+                </p>
               </>
             )}
           </Step>
@@ -604,14 +704,17 @@ export default function LabPage() {
           {mounted && !run && (
             <section className="space-y-3 border bg-card p-4 text-[11px] leading-relaxed">
               <h2 className="text-xs font-semibold">ผลการทดสอบจะแสดงตรงนี้</h2>
-              <p className="text-muted-foreground">ตั้งแผน 3 ขั้นทางซ้าย (หรือกดชุดสำเร็จ) แล้วกดรัน — ระบบโหลดแท่งเทียนทีละชุดข้อมูล รันทุกกลยุทธ์ แล้วสรุปเป็น 4 มุมมอง:</p>
+              <p className="text-muted-foreground">
+                จัดอันดับเร็ว ๆ: กดชุดสำเร็จ <b className="text-foreground">“จัดอันดับทุกกลยุทธ์บนกราฟนี้”</b> แล้วกดรัน — ได้อันดับของทุกกลยุทธ์บนเหรียญ + timeframe เดียวกับหน้ากราฟ
+              </p>
+              <p className="text-muted-foreground">จะทดสอบกว้างกว่านั้น ตั้งแผน 3 ขั้นทางซ้าย: ข้อมูล (หลายเหรียญ / หลาย timeframe) → กลยุทธ์ → ตัวกรองเทรนด์ใหญ่ ผลสรุปเป็น 4 มุมมอง:</p>
               <ul className="space-y-1.5">
-                <li><b>กลยุทธ์</b> — อันดับจากค่าเฉลี่ยทุกชุดข้อมูล พร้อมจำนวนชุดที่มีกำไร และชุดที่แย่สุด</li>
-                <li><b>อันดับกำไร</b> — เรียงจากกำไรสูงสุดลงมา รวมทุก timeframe หรือแยกทีละ timeframe</li>
-                <li><b>เหรียญ × TF</b> — ตารางสี ดูทันทีว่าเหรียญ / timeframe ไหนได้ผล และกลยุทธ์ไหนดีสุดในช่องนั้น</li>
-                <li><b>ตัวกรอง</b> — ตัวกรอง + timeframe ไหนเพิ่มกำไรเฉลี่ยมากสุด (เมื่อเปิดขั้นที่ 3)</li>
+                <li><b>อันดับ</b> — ทุกกลยุทธ์เรียงจากดีสุด เลือกเรียงตามกำไร อัตราชนะ Profit Factor Drawdown Sharpe หรือจำนวนเทรด</li>
+                <li><b>กลยุทธ์</b> — ค่าเฉลี่ยทุกชุดข้อมูล พร้อมจำนวนชุดที่มีกำไร และชุดที่แย่สุด (เมื่อทดสอบหลายชุด)</li>
+                <li><b>เหรียญ × TF</b> — ตารางสี ดูทันทีว่าเหรียญ / timeframe ไหนได้ผล (เมื่อทดสอบหลายชุด)</li>
+                <li><b>ตัวกรอง</b> — ตัวกรอง + timeframe ไหนเพิ่มกำไรมากสุด (เมื่อเปิดขั้นที่ 3)</li>
               </ul>
-              <p className="text-muted-foreground">ทุกรอบบันทึกไว้ในเครื่อง: หยุดแล้วกลับมารันต่อได้ และเปิดดูผลรอบเก่าได้ · ทุกแถวกด “เปิดบนกราฟ” เพื่อดูรายละเอียด ปรับค่า แล้วบันทึกลง “ที่บันทึกไว้”</p>
+              <p className="text-muted-foreground">ทุกแถวกด <ChartLine size={12} className="inline align-[-2px]" /> เพื่อใช้กลยุทธ์ + ตัวกรองนั้นบนกราฟ · ทุกรอบบันทึกไว้ในเครื่อง หยุดแล้วกลับมารันต่อ หรือเปิดดูผลรอบเก่าได้</p>
             </section>
           )}
 

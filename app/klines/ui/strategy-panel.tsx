@@ -41,7 +41,7 @@ interface Props {
   onShowResults: () => void;
   htf: HtfStatus;
   onClearHtf: () => void;
-  /** Go to the ranking tab to find a filter */
+  /** Find the best filter for this strategy in the test lab */
   onFindHtf: () => void;
   /** Save this strategy + settings as a preset for the trading bot (/trading/Binance) */
   onSendToBot?: () => void;
@@ -186,7 +186,7 @@ function ParamField({ pd, value, onChange }: { pd: ParamDef; value: number; onCh
 }
 
 export interface HtfStatus {
-  /** A filter is applied (set from a ranking row) */
+  /** A filter is applied (set from a row of the test lab) */
   enabled: boolean;
   /** e.g. "CCI Reversal 3D" */
   label: string;
@@ -200,14 +200,14 @@ export interface HtfStatus {
   since: number | null;
 }
 
-/** The applied higher-timeframe filter — chosen in the ranking tab, shown and removable here */
+/** The applied higher-timeframe filter — found in the test lab, shown and removable here */
 function HtfCard({ status, onClear, onFind }: { status: HtfStatus; onClear: () => void; onFind: () => void }) {
   if (!status.enabled) {
     return (
       <div className="flex items-center gap-3 border border-dashed px-3 py-2.5">
         <Funnel size={16} className="shrink-0 text-muted-foreground" />
         <p className="min-w-0 flex-1 text-[10px] leading-snug text-muted-foreground">
-          ไม่ใช้ตัวกรอง · หาตัวกรอง + timeframe ที่ช่วยกลยุทธ์นี้ได้มากที่สุดในแท็บจัดอันดับ แล้วแตะแถวเพื่อใช้
+          ไม่ใช้ตัวกรอง · ให้ห้องทดสอบลองตัวกรอง + timeframe ชุดแนะนำกับกลยุทธ์นี้ แล้วเปิดคู่ที่ดีสุดกลับมาบนกราฟ
         </p>
         <Button variant="outline" size="sm" onClick={onFind}>หาคู่ <CaretRight size={12} /></Button>
       </div>
