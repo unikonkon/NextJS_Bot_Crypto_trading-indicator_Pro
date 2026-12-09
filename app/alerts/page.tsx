@@ -11,7 +11,7 @@ import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { PRESETS_KEY, loadPresets, type BotPreset } from "@/lib/trading/presets";
+import { PRESETS_KEY, botPresetId, loadPresets, removePreset, type BotPreset } from "@/lib/trading/presets";
 import type { AlertLog, AlertMarket, AlertsView, Delivery, ServerStatus } from "@/lib/alerts/types";
 import { Empty, Notice, Section, fmtTime } from "@/app/trading/Binance/ui/parts";
 import {
@@ -19,6 +19,7 @@ import {
 } from "./lib/client";
 import { ChannelsSection, deliveryText, type ChannelActions } from "./ui/channels";
 import { SchedulerStrip, SetupGuide, useNow } from "./ui/setup";
+import { StorageInfo } from "./ui/storage-info";
 import { WatchesSection } from "./ui/watches";
 
 const REFRESH_MS = 30_000;
@@ -96,6 +97,7 @@ export default function AlertsPage() {
   const [key, setKey] = useState<string | null>(null);
   const [view, setView] = useState<AlertsView | null>(null);
   const [presets, setPresets] = useState<BotPreset[]>([]);
+  const [botPreset, setBotPreset] = useState<string | null>(null);
   const [permission, setPermission] = useState<NotificationPermission | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -132,13 +134,17 @@ export default function AlertsPage() {
         wantPreset: q.get("preset"), wantMarket: q.get("market") === "futures" ? "futures" : "spot",
       });
       setPresets(loadPresets());
+      setBotPreset(botPresetId());
       setPermission("Notification" in window ? Notification.permission : null);
       setKey(rejected ? "" : stored);
       setView(first);
       if (rejected) setError("รหัสผ่านที่เครื่องนี้จำไว้ใช้ไม่ได้แล้ว — ใส่ใหม่");
     })();
     // Strategies sent from a backtest tab that is open at the same time
-    const onStorage = (e: StorageEvent) => { if (e.key === PRESETS_KEY) setPresets(loadPresets()); };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === PRESETS_KEY) setPresets(loadPresets());
+      else setBotPreset(botPresetId());
+    };
     window.addEventListener("storage", onStorage);
     return () => {
       alive = false;
@@ -294,13 +300,16 @@ export default function AlertsPage() {
                 <SchedulerStrip tick={view.tick} now={now} busy={busy === "check"} onCheck={() => void run("check", "check-now")} />
                 <ChannelsSection status={status} view={view} support={boot.support} permission={permission} busy={busy}
                   tgLink={tgLink} testResult={testResult} act={channelActions} />
-                <WatchesSection view={view} presets={presets} now={now} busy={busy} initialMarket={boot.wantMarket} highlight={boot.wantPreset}
+                <WatchesSection view={view} presets={presets} botPreset={botPreset} now={now} busy={busy} initialMarket={boot.wantMarket} highlight={boot.wantPreset}
                   onAdd={(p, market) => void run(`add:${p.id}`, "watch-add", { preset: p, market })}
+                  onDeletePreset={(id) => setPresets(removePreset(id))}
                   onPause={(id, paused) => void run(`pause:${id}`, "watch-pause", { id, paused })}
                   onRemove={(id) => void run(`rm:${id}`, "watch-remove", { id })} />
                 <History log={view.log} />
               </>
             )}
+
+            {status && canUse && <StorageInfo storage={status.storage} />}
 
             {status && <SetupGuide status={status} hasTick={view ? !!view.tick : null} origin={boot.origin} />}
 

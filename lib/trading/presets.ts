@@ -7,6 +7,10 @@ import type { Interval } from "@/lib/types/kline";
 import type { BacktestConfig, BacktestResult, Params } from "@/lib/engine/types";
 
 export const PRESETS_KEY = "trading.presets";
+/** Oldest presets drop off past this */
+export const MAX_PRESETS = 50;
+/** Where the bot on /trading/Binance keeps its settings (see use-bot.ts) */
+const BOT_STORE_KEY = "trading.bot";
 
 export interface PresetBacktest {
   totalReturnPct: number;
@@ -62,9 +66,20 @@ function sameSetup(a: BotPreset, b: BotPreset) {
 }
 
 export function savePreset(p: BotPreset): BotPreset[] {
-  const list = [p, ...loadPresets().filter((x) => !sameSetup(x, p))].slice(0, 50);
+  const list = [p, ...loadPresets().filter((x) => !sameSetup(x, p))].slice(0, MAX_PRESETS);
   store(list);
   return list;
+}
+
+/** Preset the bot has selected — other pages must not delete it from under a running bot */
+export function botPresetId(): string | null {
+  try {
+    const raw = window.localStorage.getItem(BOT_STORE_KEY);
+    const id = raw ? (JSON.parse(raw) as { settings?: { presetId?: unknown } }).settings?.presetId : null;
+    return typeof id === "string" ? id : null;
+  } catch {
+    return null;
+  }
 }
 
 export function removePreset(id: string): BotPreset[] {

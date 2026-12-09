@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, CircleNotch, Eye, Funnel, Pause, Play, Plus, Trash, TrendDown, TrendUp, Warning } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
@@ -92,15 +92,40 @@ function WatchCard({ w, now, busy, onPause, onRemove }: {
   );
 }
 
-function PresetRow({ p, market, watched, full, busy, onAdd }: {
-  p: BotPreset; market: AlertMarket; watched: boolean; full: boolean; busy: string | null; onAdd: () => void;
+/** Two taps to delete: the first arms the button for a few seconds */
+function DeletePreset({ name, inUse, onDelete }: { name: string; inUse: boolean; onDelete: () => void }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(false), 3000);
+    return () => clearTimeout(t);
+  }, [armed]);
+  return (
+    <button
+      type="button"
+      disabled={inUse}
+      onClick={() => (armed ? onDelete() : setArmed(true))}
+      title={inUse ? "บอทในหน้า Binance Trading เลือกกลยุทธ์นี้อยู่ — เปลี่ยนที่นั่นก่อนจึงลบได้" : "ลบออกจากรายการในเครื่องนี้"}
+      aria-label={armed ? `ยืนยันลบ ${name}` : `ลบ ${name} ออกจากรายการ`}
+      className={cn(
+        "inline-flex h-8 shrink-0 items-center justify-center gap-1 border text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40",
+        armed ? "border-down bg-down px-2 text-white" : "w-8 border-transparent text-muted-foreground hover:border-border hover:text-down",
+      )}
+    >
+      <Trash size={13} />{armed && "ลบ?"}
+    </button>
+  );
+}
+
+function PresetRow({ p, market, watched, full, busy, botUses, onAdd, onDelete }: {
+  p: BotPreset; market: AlertMarket; watched: boolean; full: boolean; busy: string | null; botUses: boolean; onAdd: () => void; onDelete: () => void;
 }) {
   const tooSmall = !((INTERVAL_MINUTES[p.interval] ?? 0) >= 1);
   const blocker = tooSmall ? "Timeframe เล็กเกินไป — server ตรวจได้นาทีละครั้ง" : presetBlocker(p, market);
   const heavy = (INTERVAL_MINUTES[p.interval] ?? 60) < HEAVY_BELOW_MIN;
   const b = p.backtest;
   return (
-    <li className="flex items-center gap-3 px-3 py-2">
+    <li className="flex items-center gap-2 py-2 pl-3 pr-2 sm:gap-3">
       <div className="min-w-0 flex-1">
         <p className="truncate text-xs font-medium">{nameOf(p)}</p>
         <p className="text-[10px] text-muted-foreground">
@@ -109,28 +134,34 @@ function PresetRow({ p, market, watched, full, busy, onAdd }: {
         </p>
         {blocker && !watched && <p className="text-[10px] leading-snug text-warn">{blocker}</p>}
         {heavy && !blocker && !watched && <p className="text-[10px] leading-snug text-muted-foreground">Timeframe เล็กกว่า 5 นาที server ต้องคำนวณเกือบทุกนาที — ใช้โควตาแพ็กเกจฟรีมาก</p>}
+        {botUses && <p className="text-[10px] leading-snug text-muted-foreground">บอทในหน้า Binance Trading เลือกกลยุทธ์นี้อยู่</p>}
       </div>
       {watched ? (
         <span className="flex shrink-0 items-center gap-1 text-[10px] font-medium text-up"><Eye size={12} /> เฝ้าอยู่</span>
       ) : (
-        <Button size="sm" variant="outline" className="shrink-0" onClick={onAdd} disabled={!!busy || !!blocker || full}>
+        <Button size="sm" variant="outline" className="h-8 shrink-0" onClick={onAdd} disabled={!!busy || !!blocker || full}>
           {busy === `add:${p.id}` ? <CircleNotch size={12} className="animate-spin" /> : <Plus size={12} />} เฝ้า
         </Button>
       )}
+      <DeletePreset name={`${nameOf(p)} ${p.symbol}`} inUse={botUses} onDelete={onDelete} />
     </li>
   );
 }
 
-export function WatchesSection({ view, presets, now, busy, initialMarket, highlight, onAdd, onPause, onRemove }: {
+export function WatchesSection({ view, presets, botPreset, now, busy, initialMarket, highlight, onAdd, onDeletePreset, onPause, onRemove }: {
   view: AlertsView;
   /** Strategies sent to the bot from the backtest page (kept on this device) */
   presets: BotPreset[];
+  /** Preset the bot on /trading/Binance has selected (cannot be deleted here) */
+  botPreset: string | null;
   now: number;
   busy: string | null;
   initialMarket: AlertMarket;
   /** Preset the page was opened for (listed first) */
   highlight: string | null;
   onAdd: (p: BotPreset, market: AlertMarket) => void;
+  /** Removes the preset from this browser only — a watch made from it keeps running */
+  onDeletePreset: (id: string) => void;
   onPause: (id: string, paused: boolean) => void;
   onRemove: (id: string) => void;
 }) {
@@ -171,14 +202,18 @@ export function WatchesSection({ view, presets, now, busy, initialMarket, highli
             <>
               <ul className="max-h-[340px] divide-y overflow-y-auto border">
                 {list.map((p) => (
-                  <PresetRow key={p.id} p={p} market={market} busy={busy} full={full}
-                    watched={view.watches.some((w) => w.market === market && sameSetup(w, p))} onAdd={() => onAdd(p, market)} />
+                  <PresetRow key={p.id} p={p} market={market} busy={busy} full={full} botUses={p.id === botPreset}
+                    watched={view.watches.some((w) => w.market === market && sameSetup(w, p))}
+                    onAdd={() => onAdd(p, market)} onDelete={() => onDeletePreset(p.id)} />
                 ))}
               </ul>
               <p className="mt-1.5 text-[10px] leading-relaxed text-muted-foreground">
                 {market === "spot" ? "Spot: แจ้งเฉพาะฝั่ง Long — สัญญาณ Short นับเป็น “ปิด / ไม่ถือ”" : "Futures: แจ้งทั้งฝั่ง Long และ Short"}
                 {" · "}เพิ่มแล้วจะ<b>ไม่แจ้งทันที</b>ถ้ากลยุทธ์ถือสถานะอยู่แล้ว — รอการเปลี่ยนครั้งถัดไป
                 {full && <span className="text-warn"> · ครบ {MAX_WATCHES} รายการแล้ว ลบรายการที่ไม่ใช้ก่อน</span>}
+              </p>
+              <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
+                <Trash size={10} className="inline" /> ลบ = เอาออกจากรายการในเครื่องนี้ (รวมถึงหน้า Binance Trading) · กลยุทธ์ที่ server เฝ้าอยู่แล้วยังเฝ้าต่อ — เลิกเฝ้าด้วยปุ่ม “ลบ” ด้านบน
               </p>
             </>
           )}
