@@ -454,7 +454,7 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
       </button>
       <div
         ref={legendRef}
-        className="pointer-events-none absolute left-2 top-1.5 z-10 flex flex-wrap gap-x-2 text-[10px] tabular-nums text-muted-foreground"
+        className="pointer-events-none absolute left-2 right-20 top-1.5 z-10 flex flex-wrap gap-x-2 text-[10px] tabular-nums text-muted-foreground"
       />
     </div>
   );

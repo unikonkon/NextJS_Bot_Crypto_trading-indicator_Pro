@@ -448,14 +448,16 @@ export default function KlinesPage() {
           <section ref={chartRef} className={cn(leftVis("chart"), "scroll-mt-16")}>
             <div className="border-b bg-card lg:border">
               {/* Chart toolbar */}
-              <div className="flex items-center gap-1.5 overflow-x-auto border-b px-2 py-1.5 [scrollbar-width:none]">
+              <div className="flex items-center gap-1.5 border-b px-2 py-1.5">
+                {/* Chips scroll on their own so save / show-trades stay on screen on phones */}
+                <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none]">
                 <button
                   type="button"
                   onClick={() => setPicker("strategy")}
-                  className="flex h-8 shrink-0 items-center gap-1.5 bg-primary px-2.5 text-[11px] font-medium text-primary-foreground"
-                  title="เปลี่ยน indicator ของกลยุทธ์"
+                  className="flex h-8 max-w-[42vw] shrink-0 items-center gap-1.5 bg-primary px-2.5 text-[11px] font-medium text-primary-foreground sm:max-w-none"
+                  title={`เปลี่ยน indicator ของกลยุทธ์ · ${def.name}`}
                 >
-                  <Faders size={13} /> {def.name}
+                  <Faders size={13} className="shrink-0" /> <span className="truncate">{def.name}</span>
                 </button>
                 {chartIndicators.filter((c) => !c.isStrategy).map((c) => (
                   <span key={c.def.id} className="flex h-8 shrink-0 items-center gap-1 border pl-2.5 text-[11px]">
@@ -465,8 +467,8 @@ export default function KlinesPage() {
                     </button>
                   </span>
                 ))}
-                <button type="button" onClick={() => setPicker("overlay")} className="flex h-8 shrink-0 items-center gap-1 border border-dashed px-2.5 text-[11px] text-muted-foreground hover:text-foreground">
-                  <Plus size={12} /> Indicator
+                <button type="button" onClick={() => setPicker("overlay")} className="flex h-8 shrink-0 items-center gap-1 border border-dashed px-2.5 text-[11px] text-muted-foreground hover:text-foreground" aria-label="เพิ่ม Indicator บนกราฟ" title="เพิ่ม Indicator บนกราฟ">
+                  <Plus size={12} /><span className="max-[399px]:hidden">Indicator</span>
                 </button>
                 <button
                   type="button"
@@ -479,6 +481,7 @@ export default function KlinesPage() {
                   <Info size={13} /><span className="hidden sm:inline">ความหมาย</span>
                   <CaretDown size={10} className={cn("transition-transform", showInfo && "rotate-180")} />
                 </button>
+                </div>
                 <div className="ml-auto flex shrink-0 items-center gap-1">
                   <TradeNav trades={result?.trades ?? null} current={focusNow?.trade ?? null} onFocus={focusOnChart} className="hidden sm:flex" />
                   <button
