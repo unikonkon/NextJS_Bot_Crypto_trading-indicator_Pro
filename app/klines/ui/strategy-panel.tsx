@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { BookmarkSimple, CaretRight, TrendUp, TrendDown, ArrowsDownUp, ArrowCounterClockwise, Minus, Plus, Warning, ChartLineUp, LockSimple, Info, Funnel, X, Robot } from "@phosphor-icons/react";
+import { BellRinging, BookmarkSimple, CaretRight, TrendUp, TrendDown, ArrowsDownUp, ArrowCounterClockwise, Minus, Plus, Warning, ChartLineUp, LockSimple, Info, Funnel, X, Robot } from "@phosphor-icons/react";
 import { Segmented } from "@/components/ui/segmented";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -446,7 +446,11 @@ export function StrategyPanel(props: Props) {
           <div className="mt-2 flex items-center gap-2 border-t pt-2">
             {sentPresetId ? (
               <>
-                <p className="min-w-0 flex-1 text-[10px] leading-snug text-up">ส่งกลยุทธ์นี้ไปบอทแล้ว — เลือกใช้ได้ในหน้า Binance Trading</p>
+                <p className="min-w-0 flex-1 text-[10px] leading-snug text-up">ส่งกลยุทธ์นี้แล้ว — ใช้กับบอท หรือให้ server เฝ้าแล้วแจ้งเตือนได้</p>
+                <Link href={`/alerts?preset=${encodeURIComponent(sentPresetId)}`}
+                  className="inline-flex h-9 shrink-0 items-center gap-1 border px-3 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
+                  <BellRinging size={13} /> แจ้งเตือน
+                </Link>
                 <Link href={`/trading/Binance?preset=${encodeURIComponent(sentPresetId)}`}
                   className="inline-flex h-9 shrink-0 items-center gap-1 bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90">
                   เปิดบอท <CaretRight size={12} />

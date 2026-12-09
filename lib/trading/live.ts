@@ -297,21 +297,28 @@ async function fetchPage(params: Record<string, string>, signal?: AbortSignal): 
   return ((await res.json()) as BinanceKlineRaw[]).map(parseKline);
 }
 
-/** Latest `total` candles (including the one in progress), oldest first */
-export async function fetchLatest(symbol: string, interval: string, total: number, signal?: AbortSignal): Promise<KlineData[]> {
+/** Latest `total` candles (including the one in progress), oldest first — `page` loads one request of up to 1,000 */
+export async function latestCandles(
+  page: (params: Record<string, string>) => Promise<KlineData[]>, symbol: string, interval: string, total: number,
+): Promise<KlineData[]> {
   const all: KlineData[] = [];
   let endTime: number | undefined;
   while (all.length < total) {
     const want = Math.min(PAGE, total - all.length);
     const params: Record<string, string> = { symbol, interval, limit: String(want) };
     if (endTime !== undefined) params.endTime = String(endTime);
-    const page = await fetchPage(params, signal);
-    if (!page.length) break;
-    all.unshift(...page);
-    if (page.length < want) break;
-    endTime = page[0].openTime - 1;
+    const rows = await page(params);
+    if (!rows.length) break;
+    all.unshift(...rows);
+    if (rows.length < want) break;
+    endTime = rows[0].openTime - 1;
   }
   return all;
+}
+
+/** Latest `total` candles (including the one in progress), oldest first */
+export function fetchLatest(symbol: string, interval: string, total: number, signal?: AbortSignal): Promise<KlineData[]> {
+  return latestCandles((params) => fetchPage(params, signal), symbol, interval, total);
 }
 
 /** Merge newer candles into a cached list (same openTime → replaced), keep the last `keep` */

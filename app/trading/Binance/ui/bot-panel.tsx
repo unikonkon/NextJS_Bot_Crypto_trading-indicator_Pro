@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import {
-  ArrowRight, ChartLineUp, CircleNotch, Clock, Flask, Funnel, Lightning, MagnifyingGlass, Play, Robot, Stop, Trash,
+  ArrowRight, BellRinging, ChartLineUp, CircleNotch, Clock, Flask, Funnel, Lightning, MagnifyingGlass, Play, Robot, SpeakerHigh, Stop, Trash,
   TrendDown, TrendUp, Warning, X,
 } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { getIndicator, normalizeParams } from "@/lib/engine/registry";
 import { normalizeHtf } from "@/lib/engine/htf";
@@ -16,7 +17,9 @@ import { HTF_LABELS, type StopRule } from "@/lib/engine/types";
 import type { BotPreset } from "@/lib/trading/presets";
 import { presetBlocker, presetDirection } from "@/lib/trading/live";
 import { fmtPct, fmtPrice, toneClass } from "@/app/klines/lib/format";
+import { pushSupport, type PushSupport } from "@/app/alerts/lib/client";
 import { CLOSE_REASON_LABEL, type Bot, type BotLog } from "../lib/use-bot";
+import { playTone, unlockAudio, type BotAlerts } from "../lib/use-bot-alerts";
 import { Empty, Field, Notice, Section, Stat, fmtCountdown, fmtQty, fmtTime, fmtUsd, selectClass } from "./parts";
 import { ChartPanel } from "./chart-panel";
 
@@ -325,9 +328,95 @@ function Activity({ bot }: { bot: Bot }) {
   );
 }
 
+// ─── Attention: sound, screen, notifications ──────────────────
+function Toggle({ checked, onChange, label, hint, disabled }: {
+  checked: boolean; onChange: (v: boolean) => void; label: ReactNode; hint?: ReactNode; disabled?: boolean;
+}) {
+  return (
+    <div className="flex items-start gap-3">
+      <Switch checked={checked} onChange={onChange} disabled={disabled} className="mt-0.5" aria-label={typeof label === "string" ? label : undefined} />
+      <div className="min-w-0 flex-1">
+        <p className="text-xs font-medium">{label}</p>
+        {hint && <p className="text-[10px] leading-snug text-muted-foreground">{hint}</p>}
+      </div>
+    </div>
+  );
+}
+
+const subscribeNever = () => () => undefined;
+
+function AlertSettings({ bot, alerts }: { bot: Bot; alerts: BotAlerts }) {
+  const { settings: s, setSettings, preset } = bot;
+  const support = useSyncExternalStore<PushSupport | null>(subscribeNever, pushSupport, () => null);
+  const [denied, setDenied] = useState(false);
+
+  // The permission prompt must start inside the tap itself
+  const setNotify = (on: boolean) => {
+    if (!on) return setSettings({ notify: false });
+    void Notification.requestPermission().then((p) => {
+      setDenied(p === "denied");
+      setSettings({ notify: p === "granted" });
+    });
+  };
+  const serverHref = preset ? `/alerts?preset=${encodeURIComponent(preset.id)}&market=${s.market}` : "/alerts";
+
+  return (
+    <Section title="แจ้งเตือนและการเปิดค้าง" desc="ใช้ได้ขณะเปิดแอปนี้ไว้บนหน้าจอ">
+      <div className="space-y-3.5">
+        <Toggle checked={s.sound} onChange={(v) => { setSettings({ sound: v }); if (v) unlockAudio(); }}
+          label="เสียงเมื่อบอทเปิด / ปิดไม้ หรือมีข้อผิดพลาด"
+          hint={<>
+            iPhone ต้องปิดโหมดเงียบ (สวิตช์ข้างเครื่อง){" "}
+            <button type="button" className="inline-flex items-center gap-0.5 font-medium text-foreground underline underline-offset-2"
+              onClick={() => { unlockAudio(); setTimeout(() => playTone("open"), 150); }}>
+              <SpeakerHigh size={11} /> ลองฟังเสียง
+            </button>
+          </>} />
+        <Toggle checked={s.keepAwake && alerts.wakeSupported} onChange={(v) => setSettings({ keepAwake: v })} disabled={!alerts.wakeSupported}
+          label="กันหน้าจอดับขณะบอททำงาน"
+          hint={!alerts.wakeSupported ? "เครื่องหรือเบราว์เซอร์นี้ไม่รองรับ — ตั้ง “ล็อกอัตโนมัติ: ไม่เลย” ในการตั้งค่าเครื่องแทน"
+            : alerts.awake ? <span className="text-emerald-600 dark:text-emerald-400">กำลังกันจอดับอยู่ · เสียบชาร์จไว้จะดีที่สุด</span>
+            : "จอดับ = มือถือพักแอป แล้วบอทหยุดตรวจ"} />
+        <Toggle checked={s.notify && support === "ok" && !denied} onChange={setNotify} disabled={support !== "ok"}
+          label="แถบแจ้งเตือนของเครื่อง"
+          hint={support === "ios-browser" ? "บน iPhone ต้องเปิดแอปจากไอคอนบนหน้าจอโฮมก่อน (Safari → แชร์ → เพิ่มไปยังหน้าจอโฮม)"
+            : support === "unsupported" ? "เบราว์เซอร์นี้ไม่รองรับ"
+            : denied ? <span className="text-amber-600 dark:text-amber-400">เครื่องนี้บล็อกการแจ้งเตือนของแอปอยู่ — เปิดที่การตั้งค่าของเครื่องก่อน</span>
+            : "ขึ้นแถบแจ้งเตือนพร้อมรายละเอียดทุกครั้งที่บอทเปิด / ปิดไม้"} />
+
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3">
+          <p className="min-w-0 flex-1 basis-48 text-[11px] leading-relaxed text-muted-foreground">
+            <b className="text-foreground">ล็อกจอ สลับแอป หรือปิดแอป = บอทหยุด</b> — ให้ server เฝ้าสัญญาณแทน แล้วแจ้งเตือนเข้าเครื่องหรือ Telegram ได้แม้ปิดแอป
+          </p>
+          <Link href={serverHref} className="inline-flex h-8 shrink-0 items-center gap-1.5 border px-3 text-xs font-medium hover:bg-muted">
+            <BellRinging size={13} /> แจ้งเตือนเมื่อปิดแอป <ArrowRight size={12} />
+          </Link>
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+/** Short banner for a bot event — visible on every tab of the trading page */
+export function BotToast({ alerts }: { alerts: BotAlerts }) {
+  const l = alerts.toast;
+  if (!l) return null;
+  return (
+    <div role="status" className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-50 mx-auto flex max-w-md items-start gap-2.5 border bg-popover px-3 py-2.5 shadow-lg">
+      <BellRinging size={16} weight="fill" className={cn("mt-px shrink-0", LOG_STYLE[l.kind])} />
+      <div className="min-w-0 flex-1 text-[11px] leading-relaxed">
+        <p className={cn("font-semibold", LOG_STYLE[l.kind])}>{l.text}</p>
+        {l.detail && <p className="text-muted-foreground">{l.detail}</p>}
+      </div>
+      <button type="button" onClick={alerts.dismissToast} aria-label="ปิดข้อความ" className="shrink-0 p-1 text-muted-foreground hover:text-foreground"><X size={13} /></button>
+    </div>
+  );
+}
+
 // ─── Panel ────────────────────────────────────────────────────
-export function BotPanel({ bot, presets, onRemovePreset, connected, onGoConnect }: {
+export function BotPanel({ bot, alerts, presets, onRemovePreset, connected, onGoConnect }: {
   bot: Bot;
+  alerts: BotAlerts;
   presets: BotPreset[];
   onRemovePreset: (id: string) => void;
   connected: boolean;
@@ -483,6 +572,8 @@ export function BotPanel({ bot, presets, onRemovePreset, connected, onGoConnect 
             </p>
           </div>
         </Section>
+
+        <AlertSettings bot={bot} alerts={alerts} />
       </div>
 
       {/* ── Status ── */}

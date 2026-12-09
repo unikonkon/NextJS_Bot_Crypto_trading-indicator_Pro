@@ -34,6 +34,12 @@ export interface BotSettings {
   pollSec: number;
   /** Price chart with the strategy's indicator shown on the bot tab */
   showChart: boolean;
+  /** Sound when the bot opens / closes a position or fails (see use-bot-alerts) */
+  sound: boolean;
+  /** Keep the screen on while the bot runs — a phone that locks stops the bot */
+  keepAwake: boolean;
+  /** System notification for the same events (needs the notification permission) */
+  notify: boolean;
 }
 
 /** Candles for the chart: `closed` is exactly what the last evaluation used (new array per candle close) */
@@ -115,6 +121,9 @@ export const DEFAULT_SETTINGS: BotSettings = {
   test: true,
   pollSec: 15,
   showChart: true,
+  sound: true,
+  keepAwake: true,
+  notify: false,
 };
 
 const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -152,6 +161,8 @@ export function useBot(opts: { creds: Creds | null; presets: BotPreset[] }) {
     if (s) {
       setSettingsState({ ...DEFAULT_SETTINGS, ...s.settings });
       setPositionState(s.position ?? null);
+      // The loop and the buttons read the ref — without this a position restored after a reload was invisible to them
+      positionRef.current = s.position ?? null;
       setLogs(Array.isArray(s.logs) ? s.logs : []);
       setTrades(Array.isArray(s.trades) ? s.trades : []);
     }
@@ -722,6 +733,26 @@ export function useBot(opts: { creds: Creds | null; presets: BotPreset[] }) {
       window.removeEventListener("online", on);
     };
   }, [log, schedule, tick]);
+
+  // Phones (and sleeping laptops) freeze the page while it is not on screen: record how long the bot was away.
+  // The timer that was due meanwhile fires by itself as soon as the page is back.
+  useEffect(() => {
+    if (!running) return;
+    let hiddenAt = 0;
+    const onVisibility = () => {
+      if (document.visibilityState !== "visible") {
+        hiddenAt = Date.now();
+        return;
+      }
+      const away = hiddenAt ? Date.now() - hiddenAt : 0;
+      hiddenAt = 0;
+      if (away < Math.max(60_000, settingsRef.current.pollSec * 2000)) return;
+      const min = Math.round(away / 60_000);
+      log("warn", `แอปไม่ได้อยู่บนหน้าจอ ${min >= 60 ? `${Math.floor(min / 60)} ชม. ${min % 60} นาที` : `${min} นาที`} — ช่วงนั้นบอทอาจไม่ได้ตรวจราคาและสัญญาณ`);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [running, log]);
 
   // Warn before leaving while running
   useEffect(() => {

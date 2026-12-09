@@ -2,14 +2,15 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, ArrowsLeftRight, ClockCounterClockwise, LinkBreak, LinkSimple, Robot, Wallet } from "@phosphor-icons/react";
+import { ArrowLeft, ArrowsLeftRight, BellRinging, ClockCounterClockwise, LinkBreak, LinkSimple, Robot, Wallet } from "@phosphor-icons/react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { cn } from "@/lib/utils";
 import { PRESETS_KEY, loadPresets, removePreset, type BotPreset } from "@/lib/trading/presets";
 import { ApiError, api, hintFor, type Balance, type Creds } from "./lib/api";
 import { useBot } from "./lib/use-bot";
+import { useBotAlerts } from "./lib/use-bot-alerts";
 import { ConnectPanel } from "./ui/connect-panel";
-import { BotPanel } from "./ui/bot-panel";
+import { BotPanel, BotToast } from "./ui/bot-panel";
 import { WalletPanel } from "./ui/wallet-panel";
 import { ManualOrder } from "./ui/manual-order";
 import { OrdersPanel } from "./ui/orders-panel";
@@ -38,6 +39,7 @@ export default function BinanceTradingPage() {
   const [tab, setTab] = useState<Tab>("bot");
 
   const bot = useBot({ creds, presets });
+  const alerts = useBotAlerts(bot);
   const { setSettings, loaded: botLoaded } = bot;
 
   useEffect(() => {
@@ -139,6 +141,10 @@ export default function BinanceTradingPage() {
                 <LinkSimple size={13} weight="bold" /> เชื่อมต่อ Binance
               </button>
             )}
+            <Link href="/alerts" aria-label="แจ้งเตือนสัญญาณ" title="แจ้งเตือนสัญญาณเมื่อปิดแอป"
+              className="flex size-8 items-center justify-center border text-muted-foreground hover:bg-muted hover:text-foreground">
+              <BellRinging size={14} />
+            </Link>
             <ThemeToggle />
           </div>
         </div>
@@ -165,7 +171,7 @@ export default function BinanceTradingPage() {
           </div>
         )}
         {activeTab === "bot" && (
-          <BotPanel bot={bot} presets={presets} onRemovePreset={onRemovePreset} connected={connected} onGoConnect={() => setTab("connect")} />
+          <BotPanel bot={bot} alerts={alerts} presets={presets} onRemovePreset={onRemovePreset} connected={connected} onGoConnect={() => setTab("connect")} />
         )}
         {creds && activeTab === "manual" && <ManualOrder creds={creds} balances={balances} onDone={() => void refreshBalances()} />}
         {creds && activeTab === "wallet" && (
@@ -173,6 +179,7 @@ export default function BinanceTradingPage() {
         )}
         {creds && activeTab === "orders" && <OrdersPanel creds={creds} defaultSymbol={bot.preset?.symbol ?? "BTCUSDT"} />}
       </main>
+      <BotToast alerts={alerts} />
     </div>
   );
 }

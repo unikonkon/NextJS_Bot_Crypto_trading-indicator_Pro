@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSyncExternalStore } from "react";
-import { BookmarkSimple, CaretDown, Database, CircleNotch, Flask } from "@phosphor-icons/react";
+import { BellRinging, BookmarkSimple, CaretDown, Database, CircleNotch, Flask } from "@phosphor-icons/react";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -111,6 +111,15 @@ export function TopBar({ symbol, interval, onInterval, lastClose, changePct, bar
           >
             <BookmarkSimple size={14} />
             <span className="hidden md:inline">ที่บันทึกไว้</span>
+          </Link>
+          <Link
+            href="/alerts"
+            className="inline-flex h-9 min-w-9 items-center justify-center gap-1 whitespace-nowrap border px-2 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground max-[379px]:min-w-8 max-[379px]:px-1.5 md:px-2.5"
+            aria-label="แจ้งเตือนสัญญาณ"
+            title="แจ้งเตือนสัญญาณ · server เฝ้ากลยุทธ์แล้วแจ้งเข้าเครื่อง / Telegram"
+          >
+            <BellRinging size={14} />
+            <span className="hidden xl:inline">แจ้งเตือน</span>
           </Link>
           <Link
             href="/trading/Binance"
