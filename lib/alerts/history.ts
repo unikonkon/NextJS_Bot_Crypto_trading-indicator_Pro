@@ -27,7 +27,7 @@ export function signalOf(log: AlertLog): LogSignal | null {
   const price = Number(move[1].replace(/,/g, ""));
   if (!(price > 0)) return null;
   const level = (tag: string) => {
-    const m = new RegExp(`(?:^| · )${tag} ([\\d.,eE+-]+)`).exec(lines[2] ?? "");
+    const m = new RegExp(`(?:^| · )${tag} ([\\d.,eE+-]+)`).exec(lines.slice(2).find((x) => /^(SL|TP|Trailing) /.test(x)) ?? "");
     const v = m ? Number(m[1].replace(/,/g, "")) : NaN;
     return v > 0 ? v : null;
   };

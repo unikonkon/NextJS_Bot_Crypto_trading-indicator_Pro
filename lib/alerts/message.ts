@@ -28,6 +28,27 @@ export function moveText(from: Side | null, to: Side | null): string {
   return `ปิด ${SIDE_TEXT(from)}`;
 }
 
+/** "+0.85%", "−1.25%" */
+export function fmtSigned(pct: number): string {
+  return `${pct > 0 ? "+" : pct < 0 ? "−" : ""}${Math.abs(pct).toFixed(2)}%`;
+}
+
+/**
+ * Notification text is one colour, so the colour comes from an emoji: green ▲ for a gain, red ▼ for a loss.
+ */
+const mark = (pct: number) => (pct > 0 ? "🟢▲" : pct < 0 ? "🔴▼" : "⚪");
+
+/**
+ * One line with what the alert means in money terms: the position it closed ("ไม้นี้") and the strategy's
+ * running result since the server started following it ("รวม"). null when there is nothing to say yet.
+ */
+export function resultLine(e: Pick<WatchEvent, "closed" | "stats">): string | null {
+  const s = e.stats;
+  if (e.closed) return `${mark(e.closed.pct)} ไม้นี้ ${fmtSigned(e.closed.pct)} · ${mark(s.pct)} รวม ${fmtSigned(s.pct)} (${s.trades} ไม้)`;
+  if (s.trades > 0) return `${mark(s.pct)} รวม ${fmtSigned(s.pct)} (${s.trades} ไม้ ชนะ ${s.wins})`;
+  return null;
+}
+
 export function watchName(w: AlertWatch): string {
   return getIndicator(w.preset.indicatorId)?.name ?? w.preset.indicatorName;
 }
@@ -38,6 +59,8 @@ export function signalMessage(w: AlertWatch, e: WatchEvent): AlertMessage {
     `${watchName(w)} · ${w.market === "spot" ? "Spot" : "Futures"}`,
     `ราคาตอนนี้ ${fmtPrice(e.price)} · ${SIDE_TEXT(e.from)} → ${SIDE_TEXT(e.to)}`,
   ];
+  const result = resultLine(e);
+  if (result) lines.push(result);
   if (e.to && e.stops) {
     const trail = trailLevel(e.stops, e.to, e.price);
     const parts = [
@@ -65,6 +88,8 @@ export function signalData(w: AlertWatch, e: WatchEvent): LogSignal {
     sl: e.to ? e.stops?.sl ?? null : null,
     tp: e.to ? e.stops?.tp ?? null : null,
     htf: e.ev.htfLabel && e.ev.htfState !== null ? { label: e.ev.htfLabel, state: e.ev.htfState } : null,
+    ...(e.closed ? { closedPct: e.closed.pct } : {}),
+    total: e.stats,
   };
 }
 

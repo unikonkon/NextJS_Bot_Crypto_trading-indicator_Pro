@@ -46,7 +46,28 @@ export interface WatchState {
   error: string | null;
   /** After a failure: not before this time */
   retryAt: number;
+  /**
+   * The alert that opened the position held now: its price and time. null when nothing is held, or when the
+   * position was already held when the server started following (no entry alert was sent for it).
+   * Optional: states stored before this field existed do not have it.
+   */
+  entry?: { price: number; time: number } | null;
+  /** Positions closed by an alert since the strategy was added (kept while it is paused) */
+  stats?: WatchStats;
 }
+
+/**
+ * Running result of a watched strategy, counted from alert to alert: entry at the price in the entry alert,
+ * exit at the price in the closing alert, every position the same size, before fees.
+ */
+export interface WatchStats {
+  trades: number;
+  wins: number;
+  /** Sum of the positions' results in % */
+  pct: number;
+}
+
+export const NO_STATS: WatchStats = { trades: 0, wins: 0, pct: 0 };
 
 /** A browser / home-screen app subscribed to Web Push */
 export interface PushDevice {
@@ -97,6 +118,10 @@ export interface LogSignal {
   tp: number | null;
   /** Higher-timeframe filter of the strategy and its direction then: +1 Long only, −1 Short only, 0 unknown */
   htf: { label: string; state: number } | null;
+  /** Result in % of the position this alert closed (absent: it closed none, or its entry alert is unknown) */
+  closedPct?: number;
+  /** The strategy's running result right after this alert */
+  total?: WatchStats;
 }
 
 export interface AlertLog {

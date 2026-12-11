@@ -14,7 +14,8 @@ import {
   type LiveEval, type LiveStops,
 } from "@/lib/trading/live";
 import { parseKline, type BinanceKlineRaw, type KlineData } from "@/lib/types/kline";
-import type { AlertWatch, WatchState } from "./types";
+import { pnlPct } from "./history";
+import { NO_STATS, type AlertWatch, type WatchState, type WatchStats } from "./types";
 
 /**
  * Candles the anchored window may grow by before it starts over. Smaller than the bot's 5,000: the server
@@ -50,6 +51,10 @@ export interface WatchEvent {
   price: number;
   stops: LiveStops | null;
   ev: LiveEval;
+  /** The position this change closed, measured from its entry alert (null: none, or no entry alert was sent for it) */
+  closed: { side: Side; entryPrice: number; entryTime: number; pct: number } | null;
+  /** Running result of the strategy, this change included */
+  stats: WatchStats;
 }
 
 export interface WatchResult {
@@ -62,7 +67,7 @@ export interface WatchResult {
 
 const BLANK: WatchState = {
   primed: false, target: null, since: null, anchor: null, lastBar: 0, lastClose: null, nextBarAt: 0,
-  checkedAt: null, changedAt: null, fails: 0, error: null, retryAt: 0,
+  checkedAt: null, changedAt: null, fails: 0, error: null, retryAt: 0, entry: null, stats: NO_STATS,
 };
 
 export function blankState(): WatchState {
@@ -120,12 +125,26 @@ export async function evaluateWatch(w: AlertWatch, prevState: WatchState | null)
   if (changed && target && usesLiveStops(p.config, def, params)) stops = stopsFor(p.config, target, ev.heldSince?.price ?? price, ev.atr);
 
   const now = Date.now();
+  // Result counted from alert to alert: the price of the entry alert → the price of this one
+  let entry = primed ? prev.entry ?? null : null;
+  let stats = prev.stats ?? NO_STATS;
+  let closedTrade: WatchEvent["closed"] = null;
+  if (changed) {
+    if (prev.target && entry) {
+      const pct = pnlPct(prev.target, entry.price, price);
+      if (Number.isFinite(pct)) {
+        closedTrade = { side: prev.target, entryPrice: entry.price, entryTime: entry.time, pct };
+        stats = { trades: stats.trades + 1, wins: stats.wins + (pct > 0 ? 1 : 0), pct: stats.pct + pct };
+      }
+    }
+    entry = target ? { price, time: now } : null;
+  }
   return {
     state: {
       primed: true, target, since: target ? ev.heldSince : null, anchor, lastBar: last.openTime, lastClose: +last.close, nextBarAt,
-      checkedAt: now, changedAt: changed ? now : prev.changedAt, fails: 0, error: null, retryAt: 0,
+      checkedAt: now, changedAt: changed ? now : prev.changedAt, fails: 0, error: null, retryAt: 0, entry, stats,
     },
-    event: changed ? { from: prev.target, to: target, price, stops, ev } : null,
+    event: changed ? { from: prev.target, to: target, price, stops, ev, closed: closedTrade, stats } : null,
     pending: false,
   };
 }

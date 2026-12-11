@@ -42,6 +42,8 @@ function WatchCard({ w, now, busy, price, onPause, onRemove }: {
   const htf = normalizeHtf(p.config.htf);
   const side = !w.paused && s?.primed ? s.target : null;
   const failing = !w.paused && !!s?.error;
+  /** Positions closed by an alert since the watch was added (the same numbers the notifications carry) */
+  const total = s?.stats ?? null;
   /** What the held position makes at the latest price, from the strategy's own entry */
   const openPct = side && s?.since && price !== null ? pnlPct(side, s.since.price, price) : null;
   return (
@@ -79,6 +81,11 @@ function WatchCard({ w, now, busy, price, onPause, onRemove }: {
       )}
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-dashed px-3 py-1.5 text-[10px] tabular-nums text-muted-foreground">
+        {total && total.trades > 0 && (
+          <span title="ผลรวมของทุกไม้ที่ปิดด้วยแจ้งเตือน ตั้งแต่เริ่มเฝ้ากลยุทธ์นี้ · นับจากราคาในแจ้งเตือน ทุกไม้ขนาดเท่ากัน ยังไม่หักค่าธรรมเนียม">
+            รวมตั้งแต่เริ่มเฝ้า <b className={cn("text-[11px]", toneClass(total.pct))}>{fmtPct(total.pct)}</b> · {total.trades} ไม้ ชนะ {total.wins}
+          </span>
+        )}
         {!w.paused && s?.primed && (
           <>
             {s.lastClose !== null && <span>ราคาปิดล่าสุด <b className="text-foreground">{fmtPrice(s.lastClose)}</b></span>}

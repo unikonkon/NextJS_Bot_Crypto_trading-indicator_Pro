@@ -7,7 +7,7 @@ import { blankState, evaluateWatch, watchBlocker } from "./evaluate";
 import { failureMessage, signalData, signalMessage, type AlertMessage } from "./message";
 import { deliver } from "./notify";
 import { K, appendLog, asStates, asWatches, kvGet, kvLock, kvSet, kvUnlock } from "./store";
-import type { AlertLog, AlertWatch, LogSignal, WatchState } from "./types";
+import { NO_STATS, type AlertLog, type AlertWatch, type LogSignal, type WatchState } from "./types";
 
 /** A round stops starting new evaluations after this long (free schedulers give up on a call after ~30 s) */
 const BUDGET_MS = 20_000;
@@ -87,9 +87,12 @@ export async function runTick(origin: string, opts: { only?: string; force?: boo
       }
     }
 
-    // A watch that was removed or paused starts fresh when it comes back (nothing is notified mid-move)
+    // A watch that was removed is forgotten. A paused one starts fresh when it comes back (nothing is
+    // notified mid-move) but keeps its running result.
     for (const id of Object.keys(states)) {
-      if (!watches.some((x) => x.id === id && !x.paused)) delete states[id];
+      const w = watches.find((x) => x.id === id);
+      if (!w) delete states[id];
+      else if (w.paused) states[id] = { ...blankState(), stats: states[id].stats ?? NO_STATS };
     }
     await kvSet(K.state, states);
 
