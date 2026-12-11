@@ -12,7 +12,8 @@ export type AlertMarket = "spot" | "futures";
 
 export const MAX_WATCHES = 10;
 export const MAX_DEVICES = 10;
-export const MAX_LOG = 40;
+/** Enough to follow each watched strategy over several trades (the page filters the list by strategy) */
+export const MAX_LOG = 100;
 
 /** One strategy the server follows */
 export interface AlertWatch {
@@ -77,6 +78,27 @@ export interface Delivery {
   failed: number;
 }
 
+/**
+ * What a signal alert said, as data — the /alerts page pairs entries with their exits from this
+ * (lib/alerts/history) to show what each position has made.
+ */
+export interface LogSignal {
+  symbol: string;
+  interval: string;
+  /** Indicator name */
+  name: string;
+  market: AlertMarket;
+  from: Side | null;
+  to: Side | null;
+  /** Price a market order would have got when the alert was sent */
+  price: number;
+  /** Stop levels of the position that was opened (null: none, or the alert closed a position) */
+  sl: number | null;
+  tp: number | null;
+  /** Higher-timeframe filter of the strategy and its direction then: +1 Long only, −1 Short only, 0 unknown */
+  htf: { label: string; state: number } | null;
+}
+
 export interface AlertLog {
   id: string;
   time: number;
@@ -84,6 +106,8 @@ export interface AlertLog {
   title: string;
   body: string;
   watchId?: string;
+  /** Signal alerts only — entries stored before this field existed are read from their text instead */
+  signal?: LogSignal;
   sent: Delivery;
 }
 

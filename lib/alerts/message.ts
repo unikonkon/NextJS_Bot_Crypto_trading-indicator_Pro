@@ -3,7 +3,7 @@ import type { Side } from "@/lib/engine/types";
 import { getIndicator } from "@/lib/engine/registry";
 import { trailLevel } from "@/lib/trading/live";
 import type { WatchEvent } from "./evaluate";
-import { SIDE_TEXT, type AlertWatch } from "./types";
+import { SIDE_TEXT, type AlertWatch, type LogSignal } from "./types";
 
 export interface AlertMessage {
   title: string;
@@ -54,6 +54,17 @@ export function signalMessage(w: AlertWatch, e: WatchEvent): AlertMessage {
     body: lines.join("\n"),
     tag: `${w.id}-${e.ev.lastClosedTime}`,
     path: "/alerts",
+  };
+}
+
+/** The same alert as data, kept in the log */
+export function signalData(w: AlertWatch, e: WatchEvent): LogSignal {
+  return {
+    symbol: w.preset.symbol, interval: w.preset.interval, name: watchName(w), market: w.market,
+    from: e.from, to: e.to, price: e.price,
+    sl: e.to ? e.stops?.sl ?? null : null,
+    tp: e.to ? e.stops?.tp ?? null : null,
+    htf: e.ev.htfLabel && e.ev.htfState !== null ? { label: e.ev.htfLabel, state: e.ev.htfState } : null,
   };
 }
 

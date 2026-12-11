@@ -12,6 +12,7 @@ import { HTF_LABELS } from "@/lib/engine/types";
 import { INTERVAL_MINUTES } from "@/lib/types/kline";
 import type { BotPreset } from "@/lib/trading/presets";
 import { presetBlocker, presetDirection } from "@/lib/trading/live";
+import { pnlPct } from "@/lib/alerts/history";
 import { MAX_WATCHES, type AlertMarket, type AlertsView } from "@/lib/alerts/types";
 import { fmtPct, fmtPrice, toneClass } from "@/app/klines/lib/format";
 import { Empty, Section, fmtCountdown, fmtTime } from "@/app/trading/Binance/ui/parts";
@@ -30,14 +31,19 @@ function nameOf(p: BotPreset): string {
   return getIndicator(p.indicatorId)?.name ?? p.indicatorName;
 }
 
-function WatchCard({ w, now, busy, onPause, onRemove }: {
-  w: Watch; now: number; busy: string | null; onPause: (paused: boolean) => void; onRemove: () => void;
+function WatchCard({ w, now, busy, price, onPause, onRemove }: {
+  w: Watch; now: number; busy: string | null;
+  /** Latest price of the symbol (null while unknown) */
+  price: number | null;
+  onPause: (paused: boolean) => void; onRemove: () => void;
 }) {
   const s = w.state;
   const p = w.preset;
   const htf = normalizeHtf(p.config.htf);
   const side = !w.paused && s?.primed ? s.target : null;
   const failing = !w.paused && !!s?.error;
+  /** What the held position makes at the latest price, from the strategy's own entry */
+  const openPct = side && s?.since && price !== null ? pnlPct(side, s.since.price, price) : null;
   return (
     <li className={cn("border bg-background", side === "long" ? "border-up/40" : side === "short" ? "border-down/40" : "")}>
       <div className="flex items-start gap-3 px-3 py-2.5">
@@ -58,6 +64,7 @@ function WatchCard({ w, now, busy, onPause, onRemove }: {
               <p className={cn("flex items-center justify-end gap-1 text-sm font-bold", side === "long" ? "text-up" : side === "short" ? "text-down" : "text-muted-foreground")}>
                 {side === "long" ? <TrendUp size={15} weight="bold" /> : side === "short" ? <TrendDown size={15} weight="bold" /> : null}
                 {side === "long" ? "ถือ Long" : side === "short" ? "ถือ Short" : "ว่าง · รอสัญญาณ"}
+                {openPct !== null && Number.isFinite(openPct) && <span className={cn("ml-1.5 tabular-nums", toneClass(openPct))}>{fmtPct(openPct)}</span>}
               </p>
               {side && s.since && <p className="text-[10px] tabular-nums text-muted-foreground">ตั้งแต่ {fmtTime(s.since.time).replace(/:\d\d$/, "")} ที่ {fmtPrice(s.since.price)}</p>}
             </>
@@ -148,7 +155,7 @@ function PresetRow({ p, market, watched, full, busy, botUses, onAdd, onDelete }:
   );
 }
 
-export function WatchesSection({ view, presets, botPreset, now, busy, initialMarket, highlight, onAdd, onDeletePreset, onPause, onRemove }: {
+export function WatchesSection({ view, presets, botPreset, now, busy, initialMarket, highlight, priceOf, onAdd, onDeletePreset, onPause, onRemove }: {
   view: AlertsView;
   /** Strategies sent to the bot from the backtest page (kept on this device) */
   presets: BotPreset[];
@@ -159,6 +166,8 @@ export function WatchesSection({ view, presets, botPreset, now, busy, initialMar
   initialMarket: AlertMarket;
   /** Preset the page was opened for (listed first) */
   highlight: string | null;
+  /** Latest price of a watch's symbol (null while unknown) */
+  priceOf: (w: Watch) => number | null;
   onAdd: (p: BotPreset, market: AlertMarket) => void;
   /** Removes the preset from this browser only — a watch made from it keeps running */
   onDeletePreset: (id: string) => void;
@@ -178,7 +187,7 @@ export function WatchesSection({ view, presets, botPreset, now, busy, initialMar
         ) : (
           <ul className="space-y-2">
             {view.watches.map((w) => (
-              <WatchCard key={w.id} w={w} now={now} busy={busy} onPause={(v) => onPause(w.id, v)} onRemove={() => onRemove(w.id)} />
+              <WatchCard key={w.id} w={w} now={now} busy={busy} price={priceOf(w)} onPause={(v) => onPause(w.id, v)} onRemove={() => onRemove(w.id)} />
             ))}
           </ul>
         )}

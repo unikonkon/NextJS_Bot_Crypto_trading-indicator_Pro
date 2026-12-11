@@ -4,19 +4,20 @@
  * Signal alerts — the server follows the chosen strategies and notifies this phone (Web Push) and Telegram
  * when one of them changes position, also while the app is closed. Nothing is traded from here.
  */
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { BellRinging, BellSimpleSlash, CircleNotch, LockKey, PaperPlaneTilt, Warning, XCircle } from "@phosphor-icons/react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { CircleNotch, LockKey, XCircle } from "@phosphor-icons/react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { cn } from "@/lib/utils";
 import { PRESETS_KEY, botPresetId, loadPresets, removePreset, type BotPreset } from "@/lib/trading/presets";
-import type { AlertLog, AlertMarket, AlertsView, Delivery, ServerStatus } from "@/lib/alerts/types";
-import { Empty, Notice, Section, fmtTime } from "@/app/trading/Binance/ui/parts";
+import type { AlertMarket, AlertsView, Delivery, ServerStatus } from "@/lib/alerts/types";
+import { Notice, Section } from "@/app/trading/Binance/ui/parts";
 import {
   AlertsError, alertsCall, deviceLabel, fetchStatus, pushSupport, readKey, subscribePush, unsubscribePush, writeKey, type PushSupport,
 } from "./lib/client";
-import { ChannelsSection, deliveryText, type ChannelActions } from "./ui/channels";
+import { useLivePrices, priceKey } from "./lib/prices";
+import { ChannelsSection, type ChannelActions } from "./ui/channels";
+import { HistorySection } from "./ui/history";
 import { SchedulerStrip, SetupGuide, useNow } from "./ui/setup";
 import { StorageInfo } from "./ui/storage-info";
 import { WatchesSection } from "./ui/watches";
@@ -36,36 +37,6 @@ interface Boot {
   /** Opened as /alerts?preset=<id>&market=<spot|futures> from the backtest page or the bot */
   wantPreset: string | null;
   wantMarket: AlertMarket;
-}
-
-function History({ log }: { log: AlertLog[] }) {
-  return (
-    <Section title="แจ้งเตือนล่าสุด" desc="สัญญาณที่ server ส่งออกไป ใหม่สุดอยู่บน">
-      {log.length === 0 ? (
-        <Empty icon={<BellSimpleSlash size={22} />} title="ยังไม่มีแจ้งเตือน">เมื่อกลยุทธ์ที่เฝ้าอยู่เปลี่ยนสถานะ จะมีรายการขึ้นที่นี่</Empty>
-      ) : (
-        <ol className="max-h-[460px] divide-y overflow-y-auto border">
-          {log.map((l) => {
-            const none = !l.sent.push && !l.sent.telegram;
-            return (
-              <li key={l.id} className="flex gap-2.5 px-3 py-2.5">
-                {l.kind === "error" ? <Warning size={15} weight="fill" className="mt-px shrink-0 text-warn" />
-                  : l.kind === "test" ? <PaperPlaneTilt size={15} className="mt-px shrink-0 text-muted-foreground" />
-                  : <BellRinging size={15} weight="fill" className="mt-px shrink-0 text-primary" />}
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold">{l.title}</p>
-                  <p className="whitespace-pre-line text-[11px] leading-relaxed text-muted-foreground">{l.body}</p>
-                  <p className="mt-0.5 text-[10px] tabular-nums text-muted-foreground">
-                    {fmtTime(l.time)} · <span className={cn(none || l.sent.failed ? "text-warn" : "")}>{deliveryText(l.sent)}</span>
-                  </p>
-                </div>
-              </li>
-            );
-          })}
-        </ol>
-      )}
-    </Section>
-  );
 }
 
 function Unlock({ busy, error, onSubmit }: { busy: boolean; error: string | null; onSubmit: (password: string) => void }) {
@@ -223,6 +194,18 @@ export default function AlertsPage() {
     return () => clearInterval(t);
   }, [linking, key]);
 
+  // ─── Latest prices of what the watched strategies hold (for "how is this position doing") ───
+  const priceKeys = useMemo(
+    () => (view ? view.watches.filter((w) => !w.paused && w.state?.primed && w.state.target).map((w) => priceKey(w.market, w.preset.symbol)) : []),
+    [view],
+  );
+  const prices = useLivePrices(priceKeys);
+  /** Live price when there is one, else the last close the server evaluated */
+  const priceOf = useCallback(
+    (w: AlertsView["watches"][number]) => prices[priceKey(w.market, w.preset.symbol)] ?? w.state?.lastClose ?? null,
+    [prices],
+  );
+
   const status = boot?.status ?? null;
 
   const channelActions: ChannelActions = {
@@ -292,8 +275,8 @@ export default function AlertsPage() {
                   onAdd={(p, market) => void run(`add:${p.id}`, "watch-add", { preset: p, market })}
                   onDeletePreset={(id) => setPresets(removePreset(id))}
                   onPause={(id, paused) => void run(`pause:${id}`, "watch-pause", { id, paused })}
-                  onRemove={(id) => void run(`rm:${id}`, "watch-remove", { id })} />
-                <History log={view.log} />
+                  onRemove={(id) => void run(`rm:${id}`, "watch-remove", { id })} priceOf={priceOf} />
+                <HistorySection view={view} priceOf={priceOf} now={now} />
               </>
             )}
 

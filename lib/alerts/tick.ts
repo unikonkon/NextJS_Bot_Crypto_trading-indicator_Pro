@@ -4,10 +4,10 @@
  * Server only.
  */
 import { blankState, evaluateWatch, watchBlocker } from "./evaluate";
-import { failureMessage, signalMessage, type AlertMessage } from "./message";
+import { failureMessage, signalData, signalMessage, type AlertMessage } from "./message";
 import { deliver } from "./notify";
 import { K, appendLog, asStates, asWatches, kvGet, kvLock, kvSet, kvUnlock } from "./store";
-import type { AlertLog, AlertWatch, WatchState } from "./types";
+import type { AlertLog, AlertWatch, LogSignal, WatchState } from "./types";
 
 /** A round stops starting new evaluations after this long (free schedulers give up on a call after ~30 s) */
 const BUDGET_MS = 20_000;
@@ -61,7 +61,7 @@ export async function runTick(origin: string, opts: { only?: string; force?: boo
   try {
     // Read again under the lock: the round before may have finished these watches a moment ago
     const states = asStates((await kvGet([K.state]))[0]);
-    const events: { watch: AlertWatch; msg: AlertMessage; kind: AlertLog["kind"] }[] = [];
+    const events: { watch: AlertWatch; msg: AlertMessage; kind: AlertLog["kind"]; signal?: LogSignal }[] = [];
     for (const watch of pick(states)) {
       if (Date.now() - started > BUDGET_MS) break;
       const prev = states[watch.id] ?? null;
@@ -78,7 +78,7 @@ export async function runTick(origin: string, opts: { only?: string; force?: boo
         }
         states[watch.id] = r.state;
         out.checked++;
-        if (r.event) events.push({ watch, msg: signalMessage(watch, r.event), kind: "signal" });
+        if (r.event) events.push({ watch, msg: signalMessage(watch, r.event), kind: "signal", signal: signalData(watch, r.event) });
       } catch (err) {
         const text = err instanceof Error ? err.message : String(err);
         const fails = (prev?.fails ?? 0) + 1;
@@ -96,7 +96,7 @@ export async function runTick(origin: string, opts: { only?: string; force?: boo
     const logs: AlertLog[] = [];
     for (const e of events) {
       const sent = await deliver(e.msg, origin);
-      logs.push({ id: uid(), time: Date.now(), kind: e.kind, title: e.msg.title, body: e.msg.body, watchId: e.watch.id, sent });
+      logs.push({ id: uid(), time: Date.now(), kind: e.kind, title: e.msg.title, body: e.msg.body, watchId: e.watch.id, ...(e.signal ? { signal: e.signal } : {}), sent });
     }
     await appendLog(logs);
     out.events = events.length;

@@ -22,7 +22,7 @@ import { DataSheet } from "./ui/data-sheet";
 import PriceChart, { type ChartIndicator } from "./ui/price-chart";
 import { IndicatorPicker } from "./ui/indicator-picker";
 import { IndicatorList } from "./ui/indicator-info";
-import { StrategyPanel } from "./ui/strategy-panel";
+import { StrategyPanel, type HtfStatus } from "./ui/strategy-panel";
 import { ResultsPanel } from "./ui/results-panel";
 import { SymbolPicker } from "./ui/symbol-picker";
 import { LabTestSheet } from "./ui/lab-test-sheet";
@@ -171,6 +171,17 @@ export default function KlinesPage() {
       : null),
     [htfActive, htfBars, bars, htfInd, htfCfg.interval, dataTfMinutes],
   );
+  /** The filter as the page words it: in the signal banner and in the settings panel */
+  const htfStatus: HtfStatus = {
+    enabled: htfCfg.enabled,
+    label: htfLabel,
+    applies: htfActive,
+    chartTf: interval,
+    loading: htfActive && htf.loading === htfCfg.interval,
+    error: htfActive ? htfError : null,
+    state: trend && bars.length ? trend.regime[bars.length - 1] : null,
+    since: trend && trend.sinceIdx >= 0 ? bars.time[trend.sinceIdx] : null,
+  };
   // The filter's own lines (dashed) on the price + a strip showing the allowed side
   const htfOverlays = trend?.overlays;
   const htfPanes = useMemo<PanePlot[]>(() => (trend
@@ -451,16 +462,7 @@ export default function KlinesPage() {
         warmup={strategyWarmup}
         evalBars={evalBars}
         onShowResults={showResults}
-        htf={{
-          enabled: htfCfg.enabled,
-          label: htfLabel,
-          applies: htfActive,
-          chartTf: interval,
-          loading: htfActive && htf.loading === htfCfg.interval,
-          error: htfActive ? htfError : null,
-          state: trend && bars.length ? trend.regime[bars.length - 1] : null,
-          since: trend && trend.sinceIdx >= 0 ? bars.time[trend.sinceIdx] : null,
-        }}
+        htf={htfStatus}
         onClearHtf={() => setConfig((c) => ({ ...c, htf: { ...normalizeHtf(c.htf), enabled: false } }))}
         onFindHtf={findFilterInLab}
         onSendToBot={sendToBot}
@@ -524,7 +526,7 @@ export default function KlinesPage() {
           {/* Phones: the timeframes are the first row of the page (the header carries them from `lg` up) */}
           <IntervalBar interval={interval} onInterval={setInterval} className="lg:hidden" />
 
-          <SignalBanner result={result} busy={busyText} error={data.loading ? null : runError} live={liveData} name={def.name} />
+          <SignalBanner result={result} busy={busyText} error={data.loading ? null : runError} live={liveData} name={def.name} filter={htfStatus} />
 
           <section ref={chartRef} className="scroll-mt-20 overflow-clip rounded-xl border bg-card">
             {/* Chart toolbar */}
