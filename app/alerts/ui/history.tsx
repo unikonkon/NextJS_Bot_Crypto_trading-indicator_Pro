@@ -5,10 +5,11 @@
  * entry has made so far (or made, once an exit alert closed it), open a row for the details.
  */
 import { useMemo, useState, type ReactNode } from "react";
-import { BellSimpleSlash, CaretDown, Funnel, PaperPlaneTilt, SignOut, TrendDown, TrendUp, Warning } from "@phosphor-icons/react";
+import { BellSimpleSlash, CaretDown, Funnel, PaperPlaneTilt, SignOut, TrendDown, TrendUp, Warning, X } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
 import { buildHistory, totalsOf, type HistoryGroup, type HistoryRow } from "@/lib/alerts/history";
 import { SIDE_TEXT, type AlertsView } from "@/lib/alerts/types";
+import { INTERVAL_MINUTES, type Interval } from "@/lib/types/kline";
 import { fmtPct, fmtPrice, toneClass } from "@/app/klines/lib/format";
 import { Empty, Section, fmtTime } from "@/app/trading/Binance/ui/parts";
 import { deliveryText } from "./channels";
@@ -30,12 +31,28 @@ const PAGE = 12;
 const shortTime = (ts: number) => fmtTime(ts).replace(/:\d\d$/, "");
 const HTF_STATE = (s: number) => (s > 0 ? "ขาขึ้น · เปิดได้เฉพาะ Long" : s < 0 ? "ขาลง · เปิดได้เฉพาะ Short" : "ยังไม่ทราบทิศ");
 
-function Chip({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+/** The three things the list can be narrowed by; they combine (strategy AND coin AND timeframe) */
+type Facet = "name" | "symbol" | "interval";
+type Picks = Record<Facet, string | null>;
+const FACETS: { key: Facet; label: string }[] = [
+  { key: "name", label: "กลยุทธ์" },
+  { key: "symbol", label: "เหรียญ" },
+  { key: "interval", label: "แท่งเทียน" },
+];
+const NO_PICKS: Picks = { name: null, symbol: null, interval: null };
+
+/** Test messages belong to no strategy: they show only while nothing is filtered */
+function matches(r: HistoryRow, p: Picks): boolean {
+  return FACETS.every((f) => p[f.key] === null || r.tags?.[f.key] === p[f.key]);
+}
+
+function Chip({ active, dim, onClick, children }: { active: boolean; dim?: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button type="button" aria-pressed={active} onClick={onClick}
       className={cn(
-        "flex h-9 shrink-0 items-center gap-1.5 border px-3 text-xs transition-colors",
+        "flex h-8 shrink-0 items-center gap-1.5 border px-2.5 text-xs transition-colors",
         active ? "border-primary bg-primary/15 font-semibold text-primary" : "bg-background text-muted-foreground hover:text-foreground",
+        dim && !active && "opacity-45",
       )}>
       {children}
     </button>
@@ -165,7 +182,7 @@ function Details({ r, group, now, onFilter }: { r: HistoryRow; group: HistoryGro
 
       {onFilter && (
         <button type="button" onClick={onFilter} className="inline-flex h-8 items-center gap-1.5 border bg-background px-2.5 text-[11px] font-medium hover:bg-muted">
-          <Funnel size={12} /> ดูเฉพาะกลยุทธ์นี้
+          <Funnel size={12} /> ดูเฉพาะ {r.tags ? `${r.tags.symbol} ${r.tags.interval} · ${r.tags.name}` : "กลยุทธ์นี้"}
         </button>
       )}
     </div>
@@ -178,21 +195,36 @@ export function HistorySection({ view, priceOf, now }: {
   priceOf: (w: Watch) => number | null;
   now: number;
 }) {
-  const [filter, setFilter] = useState<string>("all");
+  const [pick, setPick] = useState<Picks>(NO_PICKS);
   const [openId, setOpenId] = useState<string | null>(null);
   /** Rows shown — the list grows on request instead of scrolling inside the page */
   const [limit, setLimit] = useState(PAGE);
-  const choose = (key: string) => {
-    setFilter(key);
+  const choose = (next: Picks) => {
+    setPick(next);
     setLimit(PAGE);
   };
   const history = useMemo(() => buildHistory(view.log, view.watches, priceOf), [view.log, view.watches, priceOf]);
 
-  // The chosen strategy can drop out of the log — then everything is shown again
-  const active = history.groups.some((g) => g.key === filter) ? filter : "all";
-  const rows = active === "all" ? history.rows : history.rows.filter((r) => r.group === active);
+  /** Values each filter offers: everything the log holds, in a steady order */
+  const options = useMemo(() => {
+    const of = (f: Facet) => [...new Set(history.rows.flatMap((r) => (r.tags ? [r.tags[f]] : [])))];
+    return {
+      name: of("name").sort((x, y) => x.localeCompare(y)),
+      symbol: of("symbol").sort((x, y) => x.localeCompare(y)),
+      interval: of("interval").sort((x, y) => (INTERVAL_MINUTES[x as Interval] ?? 1e9) - (INTERVAL_MINUTES[y as Interval] ?? 1e9)),
+    };
+  }, [history.rows]);
+  // A chosen value can drop out of the log — that filter then shows everything again
+  const active: Picks = {
+    name: pick.name !== null && options.name.includes(pick.name) ? pick.name : null,
+    symbol: pick.symbol !== null && options.symbol.includes(pick.symbol) ? pick.symbol : null,
+    interval: pick.interval !== null && options.interval.includes(pick.interval) ? pick.interval : null,
+  };
+  const filtering = FACETS.some((f) => active[f.key] !== null);
+  const rows = history.rows.filter((r) => matches(r, active));
   const totals = totalsOf(rows);
   const groupOf = (r: HistoryRow) => (r.group ? history.groups.find((g) => g.key === r.group) ?? null : null);
+  const hasFilters = FACETS.some((f) => options[f.key].length > 0);
 
   return (
     <Section title="แจ้งเตือนล่าสุด" desc="สัญญาณที่ server ส่งออกไป ใหม่สุดอยู่บน · แตะรายการเพื่อดูรายละเอียด">
@@ -200,19 +232,34 @@ export function HistorySection({ view, priceOf, now }: {
         <Empty icon={<BellSimpleSlash size={22} />} title="ยังไม่มีแจ้งเตือน">เมื่อกลยุทธ์ที่เฝ้าอยู่เปลี่ยนสถานะ จะมีรายการขึ้นที่นี่</Empty>
       ) : (
         <div className="space-y-3">
-          {history.groups.length > 0 && (
-            <div role="group" aria-label="กรองตามกลยุทธ์" className="-mx-4 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]">
-              <Chip active={active === "all"} onClick={() => choose("all")}>
-                ทั้งหมด <span className="tabular-nums opacity-70">{history.rows.length}</span>
-              </Chip>
-              {history.groups.map((g) => (
-                <Chip key={g.key} active={active === g.key} onClick={() => choose(g.key)}>
-                  <b className="font-semibold">{g.pair}</b>
-                  <span className="max-w-36 truncate">{g.name}</span>
-                  <span className="tabular-nums opacity-70">{g.count}</span>
-                  {!g.watch && <span className="text-[10px] opacity-70">เลิกเฝ้า</span>}
-                </Chip>
+          {hasFilters && (
+            <div className="space-y-1.5">
+              {FACETS.map((f) => (
+                <div key={f.key} className="flex items-center gap-2">
+                  <span className="w-[3.75rem] shrink-0 text-[11px] text-muted-foreground">{f.label}</span>
+                  <div role="group" aria-label={`กรองตาม${f.label}`} className="-mr-4 flex min-w-0 flex-1 gap-1.5 overflow-x-auto pr-4 [scrollbar-width:none]">
+                    <Chip active={active[f.key] === null} onClick={() => choose({ ...active, [f.key]: null })}>ทั้งหมด</Chip>
+                    {options[f.key].map((v) => {
+                      // How many rows this choice would give, with the other two filters as they are
+                      const n = history.rows.filter((r) => matches(r, { ...active, [f.key]: v })).length;
+                      return (
+                        <Chip key={v} active={active[f.key] === v} dim={n === 0} onClick={() => choose({ ...active, [f.key]: active[f.key] === v ? null : v })}>
+                          <span className="max-w-40 truncate">{v}</span>
+                          <span className="tabular-nums opacity-70">{n}</span>
+                        </Chip>
+                      );
+                    })}
+                  </div>
+                </div>
               ))}
+              {filtering && (
+                <p className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                  <span className="tabular-nums">แสดง {rows.length} จาก {history.rows.length} รายการ · ผลรวมด้านล่างนับเฉพาะที่กรองไว้</span>
+                  <button type="button" onClick={() => choose(NO_PICKS)} className="ml-auto inline-flex h-7 shrink-0 items-center gap-1 px-1.5 font-medium text-foreground underline underline-offset-2 hover:text-primary">
+                    <X size={11} /> ล้างตัวกรอง
+                  </button>
+                </p>
+              )}
             </div>
           )}
 
@@ -242,7 +289,10 @@ export function HistorySection({ view, priceOf, now }: {
             </div>
           )}
 
-          <ol className="divide-y border">
+          {rows.length === 0 && (
+            <Empty title="ไม่มีรายการตรงกับตัวกรองนี้">ลองเปลี่ยนตัวกรอง หรือกด “ล้างตัวกรอง”</Empty>
+          )}
+          <ol className={cn("divide-y border", rows.length === 0 && "hidden")}>
             {rows.slice(0, limit).map((r) => {
               const l = r.log;
               const open = openId === l.id;
@@ -262,7 +312,7 @@ export function HistorySection({ view, priceOf, now }: {
                     <RowResult r={r} />
                     <CaretDown size={14} className={cn("shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
                   </button>
-                  {open && <Details r={r} group={group} now={now} onFilter={active === "all" && group && history.groups.length > 1 ? () => choose(group.key) : null} />}
+                  {open && <Details r={r} group={group} now={now} onFilter={r.tags && !FACETS.every((f) => active[f.key] === r.tags![f.key]) ? () => choose({ ...r.tags! }) : null} />}
                 </li>
               );
             })}

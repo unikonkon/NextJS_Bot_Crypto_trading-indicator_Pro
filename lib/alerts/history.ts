@@ -65,10 +65,19 @@ export interface ClosedPosition {
   pnlPct: number | null;
 }
 
+export interface HistoryTags {
+  /** Indicator name */
+  name: string;
+  symbol: string;
+  interval: string;
+}
+
 export interface HistoryRow {
   log: AlertLog;
   /** Strategy the row belongs to (null: test messages) */
   group: string | null;
+  /** What the row can be filtered by (null: test messages) */
+  tags: HistoryTags | null;
   sig: LogSignal | null;
   /** Position this alert opened */
   opened: OpenedPosition | null;
@@ -120,7 +129,7 @@ export function buildHistory(log: AlertLog[], watches: Watch[], priceOf: (w: Wat
   const byId = new Map(watches.map((w) => [w.id, w]));
   const rows: HistoryRow[] = log.map((l) => {
     const sig = signalOf(l);
-    return { log: l, sig, group: l.watchId ?? (sig ? `${sig.symbol} ${sig.interval} ${sig.name}` : null), opened: null, closed: null };
+    return { log: l, sig, group: l.watchId ?? (sig ? `${sig.symbol} ${sig.interval} ${sig.name}` : null), tags: null, opened: null, closed: null };
   });
 
   // Oldest → newest per strategy: every alert closes the position the alert before it opened
@@ -176,6 +185,13 @@ export function buildHistory(log: AlertLog[], watches: Watch[], priceOf: (w: Wat
   for (const r of rows) {
     const g = r.group ? groups.get(r.group) : null;
     if (g && r.sig) g.name = r.sig.name;
+  }
+  // Failure reports carry no signal data — they are filed under their strategy's coin and timeframe
+  for (const r of rows) {
+    const g = r.group ? groups.get(r.group) : null;
+    if (!g) continue;
+    const [symbol = "", interval = ""] = g.pair.split(" ");
+    r.tags = { name: g.name, symbol: r.sig?.symbol ?? symbol, interval: r.sig?.interval ?? interval };
   }
   return { rows, groups: [...groups.values()].sort((a, b) => Number(!!b.watch) - Number(!!a.watch)) };
 }
