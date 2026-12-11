@@ -169,6 +169,17 @@
   }
 }
 
+/*
+ * Touch screens: the page scrolls but does not zoom (see `viewport` in app/layout.tsx).
+ * Zooming needs every ancestor's permission, so one rule on the root covers the whole app, sheets included.
+ * Mouse / trackpad devices keep the browser's own zoom.
+ */
+@media (pointer: coarse) {
+  html {
+    touch-action: pan-x pan-y;
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

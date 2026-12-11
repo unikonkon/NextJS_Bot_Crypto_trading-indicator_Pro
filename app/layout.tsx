@@ -27,8 +27,19 @@ export const metadata: Metadata = {
   appleWebApp: { capable: true, title: "indicators", statusBarStyle: "black-translucent" },
 };
 
+/**
+ * The app is laid out for the screen it is on, so the page itself never zooms on a phone:
+ * no pinch, no double-tap zoom, no jump-zoom when a small text field gets focus (iOS).
+ * iOS Safari ignores `userScalable` for pinching — `touch-action` in globals.css covers that.
+ * The price chart still pinch-zooms its own time axis; that is the chart's gesture, not the page's.
+ */
 export const viewport: Viewport = {
   themeColor: "#181818",
+  width: "device-width",
+  initialScale: 1,
+  minimumScale: 1,
+  maximumScale: 1,
+  userScalable: false,
 };
 
 export default function RootLayout({
