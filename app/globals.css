@@ -59,7 +59,9 @@
  * up / down / warn are tuned per theme so small text stays readable
  * (≈ AA contrast on every surface) — use them instead of raw emerald / red / amber.
  *
- * Shape: soft corners. --radius is the corner of a bordered box; cards use rounded-xl, controls a step less.
+ * Shape: slightly rounded corners. Every corner scales from --radius, the corner of a bordered box (6px):
+ * cards use rounded-xl (≈8px), controls a step less (≈5px). Change this one value to make the whole app
+ * rounder or squarer. Only the main menu is a full capsule (rounded-full).
  *
  * Space the app shell takes (components/app-shell.tsx) — 0 where that part is not shown:
  *   --tabbar    phones: room kept at the end of every page for the floating menu at its full size
@@ -97,7 +99,7 @@
   --chart-3: oklch(0.5 0.18 25);
   --chart-4: oklch(0.5 0.12 65);
   --chart-5: oklch(0.47 0.018 75);
-  --radius: 0.75rem;
+  --radius: 0.375rem;
   /* Gap under the menu: clear of the iPhone home indicator, never tighter than 12px */
   --dock-gap: max(0.75rem, calc(env(safe-area-inset-bottom, 0px) - 0.5rem));
   --dock-h: 4.125rem;
