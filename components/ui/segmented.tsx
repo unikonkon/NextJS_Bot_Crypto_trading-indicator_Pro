@@ -21,7 +21,7 @@ interface SegmentedProps<T extends string> {
 
 export function Segmented<T extends string>({ value, onChange, options, size = "md", className, ...rest }: SegmentedProps<T>) {
   return (
-    <div role="radiogroup" aria-label={rest["aria-label"]} className={cn("grid auto-cols-fr grid-flow-col gap-px bg-border p-px", className)}>
+    <div role="radiogroup" aria-label={rest["aria-label"]} className={cn("grid auto-cols-fr grid-flow-col gap-0.5 rounded-xl bg-muted p-1", className)}>
       {options.map((o) => {
         const active = o.value === value;
         return (
@@ -32,11 +32,11 @@ export function Segmented<T extends string>({ value, onChange, options, size = "
             aria-checked={active}
             onClick={() => onChange(o.value)}
             className={cn(
-              "flex items-center justify-center gap-1.5 whitespace-nowrap px-2 font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
+              "flex min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 font-medium transition-colors outline-none focus-visible:ring-1 focus-visible:ring-ring",
               size === "sm" && "h-7 text-[11px]",
               size === "md" && "h-9 text-xs",
               size === "lg" && "h-11 text-sm",
-              active ? (o.activeClass ?? "bg-primary text-primary-foreground") : "bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
+              active ? cn("font-semibold shadow-sm", o.activeClass ?? "bg-primary text-primary-foreground") : "text-muted-foreground hover:text-foreground",
             )}
           >
             {o.label}

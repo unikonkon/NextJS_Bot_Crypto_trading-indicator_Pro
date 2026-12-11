@@ -22,6 +22,7 @@ import { CLOSE_REASON_LABEL, type Bot, type BotLog } from "../lib/use-bot";
 import { playTone, unlockAudio, type BotAlerts } from "../lib/use-bot-alerts";
 import { Empty, Field, Notice, Section, Stat, fmtCountdown, fmtQty, fmtTime, fmtUsd, selectClass } from "./parts";
 import { ChartPanel } from "./chart-panel";
+import { LOG_STYLE } from "./bot-toast";
 
 const POLL_OPTIONS = [5, 10, 15, 30, 60, 120, 300];
 const MODE_TEXT = { long: "Long อย่างเดียว", short: "Short อย่างเดียว", both: "Long + Short" } as const;
@@ -50,13 +51,13 @@ function PresetCard({ p, selected, disabled, onPick, onRemove }: {
   const dir = presetDirection(p);
   const htf = normalizeHtf(p.config.htf);
   return (
-    <li className={cn("border transition-colors", selected ? "border-primary bg-muted/50" : "hover:bg-muted/30")}>
+    <li className={cn("border transition-colors", selected ? "border-primary bg-primary/10" : "hover:bg-muted/30")}>
       <button type="button" onClick={onPick} disabled={disabled} className="w-full px-3 py-2.5 text-left disabled:cursor-not-allowed">
         <div className="flex items-start gap-2">
-          <span className={cn("mt-1 size-3 shrink-0 border", selected ? "border-primary bg-primary" : "border-muted-foreground/40")} />
+          <span className={cn("mt-0.5 size-4 shrink-0 rounded-full border-2", selected ? "border-primary bg-primary" : "border-muted-foreground/40")} />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-xs font-semibold">{def?.name ?? p.indicatorName}</p>
-            <p className="text-[10px] text-muted-foreground">
+            <p className="truncate text-sm font-semibold">{def?.name ?? p.indicatorName}</p>
+            <p className="text-[11px] text-muted-foreground">
               <b className="text-foreground">{p.symbol}</b> · {p.interval} · {MODE_TEXT[dir]}
               {htf.enabled && <> · <Funnel size={10} className="inline" /> {getIndicator(htf.indicator)?.name ?? htf.indicator} {HTF_LABELS[htf.interval]}</>}
             </p>
@@ -72,8 +73,8 @@ function PresetCard({ p, selected, disabled, onPick, onRemove }: {
       <div className="flex items-center justify-between border-t border-dashed px-3 py-1 text-[10px] text-muted-foreground">
         <span>ส่งมาเมื่อ {new Date(p.createdAt).toLocaleString("th-TH", { dateStyle: "short", timeStyle: "short" })}
           {b && <> · DD −{b.maxDrawdownPct.toFixed(1)}% · ถือเฉยๆ {fmtPct(b.buyAndHoldPct)}</>}</span>
-        <button type="button" onClick={onRemove} disabled={disabled} aria-label="ลบกลยุทธ์นี้" className="p-1 hover:text-red-500 disabled:opacity-40">
-          <Trash size={12} />
+        <button type="button" onClick={onRemove} disabled={disabled} aria-label="ลบกลยุทธ์นี้" className="grid size-8 place-items-center hover:text-red-500 disabled:opacity-40">
+          <Trash size={14} />
         </button>
       </div>
     </li>
@@ -134,7 +135,7 @@ function StatusHero({ bot, now }: { bot: Bot; now: number }) {
     : pos ? "จะปิดเมื่อกลยุทธ์ให้สัญญาณออก หรือชน Stop/TP" : "ตรวจทุกครั้งที่แท่งเทียนปิด และเข้าเมื่อกลยุทธ์ให้สัญญาณใหม่";
 
   return (
-    <section className={cn("border",
+    <section className={cn("rounded-xl border",
       tone === "long" ? "border-emerald-500/50" : tone === "short" ? "border-red-500/50" : tone === "wait" ? "border-sky-500/50" : "")}>
       <div className={cn("flex items-center gap-3 px-4 py-3",
         tone === "long" ? "bg-emerald-500/10" : tone === "short" ? "bg-red-500/10" : tone === "wait" ? "bg-sky-500/10" : "bg-muted/40")}>
@@ -145,15 +146,22 @@ function StatusHero({ bot, now }: { bot: Bot; now: number }) {
             !running ? "bg-muted-foreground/40" : tone === "long" ? "bg-emerald-500" : tone === "short" ? "bg-red-500" : "bg-sky-500")} />
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-base font-bold leading-tight">{title}</p>
-          <p className="text-[11px] text-muted-foreground">{sub}</p>
+          <p className="text-lg font-bold leading-tight">{title}</p>
+          <p className="text-xs text-muted-foreground">{sub}</p>
         </div>
-        <span className={cn("shrink-0 px-2 py-1 text-[10px] font-bold",
+        <span className={cn("shrink-0 rounded-md px-2 py-1 text-[11px] font-bold",
           settings.test ? "bg-sky-500/15 text-sky-600 dark:text-sky-400" : "bg-red-500 text-white")}>
           {settings.test ? "ทดสอบ" : "เงินจริง"}
         </span>
       </div>
 
+      {pos && unrealized && (
+        <p className="flex flex-wrap items-baseline gap-x-3 border-t px-4 py-3 tabular-nums">
+          <span className={cn("text-4xl font-bold leading-none", toneClass(unrealized.pct))}>{fmtPct(unrealized.pct)}</span>
+          <span className={cn("text-sm font-semibold", toneClass(unrealized.usdt))}>{unrealized.usdt >= 0 ? "+" : ""}{fmtUsd(unrealized.usdt)} USDT</span>
+          <span className="text-xs text-muted-foreground">ยังไม่ปิด</span>
+        </p>
+      )}
       {pos && (
         <div className="grid grid-cols-2 gap-px border-t bg-border sm:grid-cols-4">
           <Stat label="จำนวน" value={`${fmtQty(pos.qty)}`} sub={pos.symbol} />
@@ -173,7 +181,8 @@ function StatusHero({ bot, now }: { bot: Bot; now: number }) {
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-2 text-[10px] text-muted-foreground">
+      {(busy || (running && nextBarAt) || lastCheck || error) && (
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-2.5 text-xs text-muted-foreground">
         {busy ? (
           <span className="flex items-center gap-1 font-medium text-foreground"><CircleNotch size={12} className="animate-spin" /> {busy}</span>
         ) : running && nextBarAt ? (
@@ -182,14 +191,22 @@ function StatusHero({ bot, now }: { bot: Bot; now: number }) {
         {lastCheck && <span>ตรวจล่าสุด {fmtTime(lastCheck, false)}</span>}
         {error && <span className="flex items-center gap-1 text-red-500"><Warning size={12} /> {error}</span>}
       </div>
+      )}
 
-      {pos && (
-        <div className="flex flex-wrap gap-2 border-t px-4 py-2.5">
-          <Button variant="outline" size="sm" onClick={() => void bot.closeNow()} disabled={!!busy}>
-            <X size={12} weight="bold" /> ปิดสถานะตอนนี้
-          </Button>
-          {!running && (
-            <Button variant="ghost" size="sm" onClick={bot.forgetPosition} disabled={!!busy}
+      {(pos || running) && (
+        <div className="flex flex-wrap gap-2 border-t px-4 py-3">
+          {running && (
+            <Button variant="outline" size="lg" className="h-11 flex-1 border-red-500/50 text-sm text-red-600 hover:bg-red-500/10 dark:text-red-400" onClick={() => bot.stop()}>
+              <Stop size={16} weight="fill" /> หยุดบอท
+            </Button>
+          )}
+          {pos && (
+            <Button variant="outline" size="lg" className="h-11 flex-1 text-sm" onClick={() => void bot.closeNow()} disabled={!!busy}>
+              <X size={14} weight="bold" /> ปิดสถานะตอนนี้
+            </Button>
+          )}
+          {pos && !running && (
+            <Button variant="ghost" size="lg" className="h-11" onClick={bot.forgetPosition} disabled={!!busy}
               title="ใช้เมื่อปิดสถานะเองที่ Binance แล้ว — บอทจะลืมสถานะนี้โดยไม่ส่งคำสั่ง">
               ล้างสถานะ (ไม่ส่งคำสั่ง)
             </Button>
@@ -262,14 +279,6 @@ function StrategyNow({ bot }: { bot: Bot }) {
   );
 }
 
-const LOG_STYLE: Record<BotLog["kind"], string> = {
-  info: "text-muted-foreground",
-  signal: "text-sky-600 dark:text-sky-400",
-  open: "text-emerald-600 dark:text-emerald-400",
-  close: "text-amber-600 dark:text-amber-400",
-  warn: "text-amber-600 dark:text-amber-400",
-  error: "text-red-600 dark:text-red-400",
-};
 const LOG_TAG: Record<BotLog["kind"], string> = { info: "ข้อมูล", signal: "สัญญาณ", open: "เปิด", close: "ปิด", warn: "เตือน", error: "ผิดพลาด" };
 
 function Activity({ bot }: { bot: Bot }) {
@@ -281,7 +290,7 @@ function Activity({ bot }: { bot: Bot }) {
       action={(bot.logs.length > 0 || trades.length > 0) && !bot.running && (
         <Button variant="ghost" size="sm" onClick={bot.clearHistory}>ล้าง</Button>
       )}>
-      <Segmented size="sm" className="mb-3 w-56" value={tab} onChange={setTab}
+      <Segmented size="md" className="mb-3 max-w-xs" value={tab} onChange={setTab}
         options={[{ value: "log", label: `เหตุการณ์ (${bot.logs.length})` }, { value: "trades", label: `ไม้ที่ปิดแล้ว (${trades.length})` }]} />
       {tab === "log" ? (
         bot.logs.length === 0 ? (
@@ -361,7 +370,7 @@ function AlertSettings({ bot, alerts }: { bot: Bot; alerts: BotAlerts }) {
   const serverHref = preset ? `/alerts?preset=${encodeURIComponent(preset.id)}&market=${s.market}` : "/alerts";
 
   return (
-    <Section title="แจ้งเตือนและการเปิดค้าง" desc="ใช้ได้ขณะเปิดแอปนี้ไว้บนหน้าจอ">
+    <Section title="แจ้งเตือนและการเปิดค้าง" desc="ใช้ได้ขณะเปิดแอปนี้ไว้บนหน้าจอ — อยู่หน้าไหนของแอปก็ได้">
       <div className="space-y-3.5">
         <Toggle checked={s.sound} onChange={(v) => { setSettings({ sound: v }); if (v) unlockAudio(); }}
           label="เสียงเมื่อบอทเปิด / ปิดไม้ หรือมีข้อผิดพลาด"
@@ -388,28 +397,12 @@ function AlertSettings({ bot, alerts }: { bot: Bot; alerts: BotAlerts }) {
           <p className="min-w-0 flex-1 basis-48 text-[11px] leading-relaxed text-muted-foreground">
             <b className="text-foreground">ล็อกจอ สลับแอป หรือปิดแอป = บอทหยุด</b> — ให้ server เฝ้าสัญญาณแทน แล้วแจ้งเตือนเข้าเครื่องหรือ Telegram ได้แม้ปิดแอป
           </p>
-          <Link href={serverHref} className="inline-flex h-8 shrink-0 items-center gap-1.5 border px-3 text-xs font-medium hover:bg-muted">
+          <Link href={serverHref} className="inline-flex h-10 shrink-0 items-center gap-1.5 border px-3 text-xs font-medium hover:bg-muted">
             <BellRinging size={13} /> แจ้งเตือนเมื่อปิดแอป <ArrowRight size={12} />
           </Link>
         </div>
       </div>
     </Section>
-  );
-}
-
-/** Short banner for a bot event — visible on every tab of the trading page */
-export function BotToast({ alerts }: { alerts: BotAlerts }) {
-  const l = alerts.toast;
-  if (!l) return null;
-  return (
-    <div role="status" className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-50 mx-auto flex max-w-md items-start gap-2.5 border bg-popover px-3 py-2.5 shadow-lg">
-      <BellRinging size={16} weight="fill" className={cn("mt-px shrink-0", LOG_STYLE[l.kind])} />
-      <div className="min-w-0 flex-1 text-[11px] leading-relaxed">
-        <p className={cn("font-semibold", LOG_STYLE[l.kind])}>{l.text}</p>
-        {l.detail && <p className="text-muted-foreground">{l.detail}</p>}
-      </div>
-      <button type="button" onClick={alerts.dismissToast} aria-label="ปิดข้อความ" className="shrink-0 p-1 text-muted-foreground hover:text-foreground"><X size={13} /></button>
-    </div>
   );
 }
 
@@ -448,12 +441,12 @@ export function BotPanel({ bot, alerts, presets, onRemovePreset, connected, onGo
         )}
 
         <Section step={1} done={!!preset} title="เลือกกลยุทธ์ที่ทดสอบแล้ว"
-          desc="กลยุทธ์ที่กด “ส่งไปบอทเทรด” จากหน้า Backtest — บอทใช้ indicator, ค่าพารามิเตอร์, Stop/TP และตัวกรองเทรนด์ชุดเดียวกัน">
+          desc="กลยุทธ์ที่กด “ส่งไปบอทเทรด” จากหน้ากราฟ — บอทใช้ indicator, ค่าพารามิเตอร์, Stop/TP และตัวกรองเทรนด์ชุดเดียวกัน">
           {presets.length === 0 ? (
             <Empty icon={<Robot size={24} />} title="ยังไม่มีกลยุทธ์">
-              <p>ไปหน้า Backtest → เลือก indicator และปรับค่าจนพอใจ → กดปุ่ม <b>“ส่งไปบอทเทรด”</b> ในแผงกลยุทธ์</p>
+              <p>ไปหน้ากราฟ → เลือก indicator และปรับค่าจนพอใจ → กดปุ่ม <b>“ส่งไปบอทเทรด”</b> ในแผงกลยุทธ์</p>
               <Link href="/klines" className="mt-3 inline-flex items-center gap-1 border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted">
-                ไปหน้า Backtest <ArrowRight size={12} />
+                ไปหน้ากราฟ <ArrowRight size={12} />
               </Link>
             </Empty>
           ) : (
@@ -467,7 +460,7 @@ export function BotPanel({ bot, alerts, presets, onRemovePreset, connected, onGo
               </ul>
               {preset && <PresetDetail p={preset} />}
               <Link href="/klines" className="inline-flex items-center gap-1 text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
-                ทดสอบกลยุทธ์เพิ่มที่หน้า Backtest <ArrowRight size={11} />
+                ทดสอบกลยุทธ์เพิ่มที่หน้ากราฟ <ArrowRight size={11} />
               </Link>
             </div>
           )}
@@ -486,13 +479,13 @@ export function BotPanel({ bot, alerts, presets, onRemovePreset, connected, onGo
             </Field>
             {s.market === "spot" && spotBlocked && <Notice tone="warn">{spotBlocked}</Notice>}
             {s.market === "spot" && direction === "both" && (
-              <Notice tone="info">กลยุทธ์นี้ทดสอบแบบ Long + Short — บน Spot บอทจะเทรดเฉพาะฝั่ง Long (ผลจะใกล้เคียงโหมด “ขาขึ้น” ในหน้า Backtest)</Notice>
+              <Notice tone="info">กลยุทธ์นี้ทดสอบแบบ Long + Short — บน Spot บอทจะเทรดเฉพาะฝั่ง Long (ผลจะใกล้เคียงโหมด “ขาขึ้น” ในหน้ากราฟ)</Notice>
             )}
 
             <div className="grid grid-cols-2 gap-3">
               <Field label={s.market === "futures" ? "Margin ต่อไม้ (USDT)" : "เงินต่อไม้ (USDT)"}>
                 <Input type="number" inputMode="decimal" min={1} step="any" value={Number.isFinite(s.amountUsdt) ? s.amountUsdt : ""} disabled={locked}
-                  onChange={(e) => setSettings({ amountUsdt: parseFloat(e.target.value) })} className="h-9 tabular-nums" />
+                  onChange={(e) => setSettings({ amountUsdt: parseFloat(e.target.value) })} className="h-10 tabular-nums" />
               </Field>
               {s.market === "futures" ? (
                 <Field label="Leverage">
@@ -533,7 +526,7 @@ export function BotPanel({ bot, alerts, presets, onRemovePreset, connected, onGo
             ) : (
               <Notice tone="danger" title="โหมดเงินจริง">
                 บอทจะส่งคำสั่งซื้อขายจริงด้วยเงินในบัญชีคุณ ผลจริงอาจต่างจาก Backtest (ค่าธรรมเนียม, slippage, ตลาดเปลี่ยน)
-                · บอททำงานเฉพาะตอนเปิดแท็บนี้ไว้ — ปิดแท็บ/คอมหลับ = บอทหยุด
+                · บอททำงานเฉพาะตอนเปิดแอปนี้ไว้ (สลับไปหน้าอื่นในแอปได้) — ปิดแอป/ล็อกจอ/คอมหลับ = บอทหยุด
               </Notice>
             )}
           </div>
@@ -554,17 +547,17 @@ export function BotPanel({ bot, alerts, presets, onRemovePreset, connected, onGo
               </label>
             )}
             {running ? (
-              <Button size="lg" variant="outline" className="h-11 w-full border-red-500/50 text-red-600 hover:bg-red-500/10 dark:text-red-400" onClick={() => bot.stop()}>
+              <Button size="lg" variant="outline" className="h-12 w-full border-red-500/50 text-sm text-red-600 hover:bg-red-500/10 dark:text-red-400" onClick={() => bot.stop()}>
                 <Stop size={16} weight="fill" /> หยุดบอท
               </Button>
             ) : (
-              <Button size="lg" className={cn("h-11 w-full text-white", s.test ? "bg-sky-600 hover:bg-sky-700" : "bg-red-600 hover:bg-red-700")}
+              <Button size="lg" className={cn("h-12 w-full text-sm text-white", s.test ? "bg-sky-600 hover:bg-sky-700" : "bg-red-600 hover:bg-red-700")}
                 disabled={!canStart} onClick={() => void bot.start()}>
                 {bot.phase === "starting" ? <CircleNotch size={16} className="animate-spin" /> : <Play size={16} weight="fill" />}
                 {s.test ? "เริ่มบอท (ทดสอบ)" : "เริ่มบอท (เงินจริง)"}
               </Button>
             )}
-            <Button variant="outline" size="lg" className="w-full" disabled={!preset || !!bot.busy || running} onClick={() => void bot.preview()}>
+            <Button variant="outline" size="lg" className="h-11 w-full" disabled={!preset || !!bot.busy || running} onClick={() => void bot.preview()}>
               <MagnifyingGlass size={14} /> ดูสัญญาณตอนนี้ (ไม่ส่งคำสั่ง)
             </Button>
             <p className="text-[10px] leading-relaxed text-muted-foreground">
@@ -576,8 +569,8 @@ export function BotPanel({ bot, alerts, presets, onRemovePreset, connected, onGo
         <AlertSettings bot={bot} alerts={alerts} />
       </div>
 
-      {/* ── Status ── */}
-      <div className="space-y-4">
+      {/* ── Status — first on phones while the bot is working or holds a position ── */}
+      <div className={cn("space-y-4", (running || bot.position) && "max-lg:order-first")}>
         <StatusHero bot={bot} now={now} />
         <ChartPanel bot={bot} />
         <StrategyNow bot={bot} />

@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BookmarkSimple, CaretDown, CaretRight, ChartLineUp, Faders, Flask, Funnel, Info, ListNumbers, Plus, X, TrendUp, TrendDown, Warning, Eye, EyeSlash } from "@phosphor-icons/react";
+import { BellRinging, BookmarkSimple, CaretDown, CaretRight, Faders, Flask, Funnel, Info, ListNumbers, Plus, Robot, SlidersHorizontal, X, Warning, Eye, EyeSlash } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
+import { Sheet } from "@/components/ui/sheet";
 import { INTERVAL_MINUTES, INTERVALS, type Interval } from "@/lib/types/kline";
 import { toBars } from "@/lib/engine/math";
 import { detectTfMinutes, getIndicator, htfApplies, htfIndicator, htfIndicatorWarmup, htfWarmupBars, listIndicators, normalizeParams, warmupOf } from "@/lib/engine/registry";
@@ -15,8 +16,8 @@ import { useKlineData } from "./lib/use-kline-data";
 import { useHtfSets, type HtfWant } from "./lib/use-htf-data";
 import { useLocalState } from "./lib/use-local-state";
 import { useMediaQuery } from "./lib/use-media";
-import { fmtPct, toneClass } from "./lib/format";
-import { TopBar } from "./ui/top-bar";
+import { IntervalBar, TopBar } from "./ui/top-bar";
+import { SignalBanner, StatsStrip } from "./ui/summary";
 import { DataSheet } from "./ui/data-sheet";
 import PriceChart, { type ChartIndicator } from "./ui/price-chart";
 import { IndicatorPicker } from "./ui/indicator-picker";
@@ -31,16 +32,8 @@ import type { CsvFileInfo } from "@/app/api/dataShowUI/route";
 import { makePreset, savePreset } from "@/lib/trading/presets";
 import { listSaved, makeSaved, onSavedChange, putSaved, readStartup, replaceSaved, setupKey, startupDone, type SavedData } from "@/lib/saved/strategies";
 
-/** Mobile bottom navigation — the results sit under the chart in the "chart" tab; ranking / multi-coin tests live in the lab */
-type MobileTab = "chart" | "strategy";
-
 /** Upper bound of bars fetched (evaluation window + warm-up) — 50 Binance requests */
 const MAX_BARS = 50_000;
-
-const NAV: { tab: MobileTab; label: string; icon: typeof ChartLineUp }[] = [
-  { tab: "chart", label: "กราฟ", icon: ChartLineUp },
-  { tab: "strategy", label: "กลยุทธ์", icon: Faders },
-];
 
 export default function KlinesPage() {
   const router = useRouter();
@@ -66,15 +59,14 @@ export default function KlinesPage() {
   const [ready, setReady] = useState(false);
 
   // ─── UI state ─────────────────────────────────────────────
-  const [mobileTab, setMobileTab] = useState<MobileTab>("chart");
+  /** Strategy settings: a sheet below `lg` (the page there is chart + results); a column beside the chart from `lg` up */
+  const [strategyOpen, setStrategyOpen] = useState(false);
   const [picker, setPicker] = useState<null | "strategy" | "overlay">(null);
   const [dataOpen, setDataOpen] = useState(false);
   const [dataTab, setDataTab] = useState<"latest" | "range" | "csv" | undefined>(undefined);
   const openData = useCallback((tab?: "latest" | "range" | "csv") => { setDataTab(tab); setDataOpen(true); }, []);
   const isDesktop = useMediaQuery("(min-width: 1024px)", true);
   const resultsRef = useRef<HTMLDivElement>(null);
-  /** Summary strip under the chart — on mobile the results start there */
-  const stripRef = useRef<HTMLButtonElement>(null);
   const chartRef = useRef<HTMLElement>(null);
 
   // ─── Strategy ─────────────────────────────────────────────
@@ -244,21 +236,17 @@ export default function KlinesPage() {
   const pickTrade = useCallback((trade: Trade) => {
     setFocus((f) => ({ trade, seq: (f?.seq ?? 0) + 1 }));
     setShowTrades(true);
-    setMobileTab("chart");
-    // Bring the chart into view: mobile → top of the chart tab; desktop → the chart above the results
-    requestAnimationFrame(() => {
-      if (isDesktop) chartRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-      else window.scrollTo({ top: 0 });
-    });
-  }, [setShowTrades, isDesktop]);
+    setStrategyOpen(false);
+    // Bring the chart (above the results) into view
+    requestAnimationFrame(() => chartRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }, [setShowTrades]);
 
   // ─── Navigation helpers ───────────────────────────────────
   const showResults = useCallback(() => {
-    // Mobile: the results are under the chart, in the chart tab — switch to it first, then scroll once it is laid out.
-    // There the summary strip (return, trades, open side) stays in view as the heading of the details.
-    setMobileTab("chart");
-    requestAnimationFrame(() => (isDesktop ? resultsRef : stripRef).current?.scrollIntoView({ behavior: "smooth", block: "start" }));
-  }, [isDesktop]);
+    // The results are under the chart — close the settings sheet (phones) first, then scroll once it is laid out
+    setStrategyOpen(false);
+    requestAnimationFrame(() => resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }, []);
 
   /** Put a CSV file on the chart, following its pair / timeframe without refetching from Binance */
   const { loadCsv } = data;
@@ -324,7 +312,12 @@ export default function KlinesPage() {
     });
     savePreset(p);
     setSentPreset({ id: p.id, key: botKey });
+    return p.id;
   }, [def, params, config, csvSymbol, symbol, interval, result, bars.time, botKey]);
+  /** One tap from the chart: hand the strategy over and open the page that uses it */
+  const sendAndOpen = useCallback((page: "/trading/Binance" | "/alerts") => {
+    router.push(`${page}?preset=${encodeURIComponent(sendToBot())}`);
+  }, [router, sendToBot]);
 
   // ─── Save the strategy + its result to the local database (listed on /saved) ──
   const savedData = useMemo<SavedData>(() => {
@@ -417,11 +410,94 @@ export default function KlinesPage() {
   const lastClose = bars.length ? bars.close[bars.length - 1] : null;
   const changePct = bars.length > 1 ? ((bars.close[bars.length - 1] - bars.close[0]) / bars.close[0]) * 100 : null;
 
-  // visible on mobile when its tab is active; always visible in the desktop left column
-  const leftVis = (tab: MobileTab) => cn(mobileTab === tab ? "block" : "hidden", "lg:block");
+  /** The data runs up to the present — the strategy's last state is the signal right now */
+  const liveData = isLatest || (data.source?.kind === "range" && !!data.source.toNow);
+  const busyText = data.loading ? "กำลังโหลดข้อมูล…" : running ? "กำลังทดสอบ…" : null;
+  const canSend = !running && !runError && !data.loading;
+
+  /** Strategy settings + shortcuts to the lab — the column beside the chart (desktop) / the sheet (phones) */
+  const strategySettings = (
+    <>
+      {/* The same ranking the lab makes, run on this chart's data */}
+      <div className="grid grid-cols-2 gap-2 border-b bg-card p-3 lg:sticky lg:top-0 lg:z-10">
+        <button type="button" onClick={() => setTestOpen(true)} title={`ทดสอบ ${def.name} บนหลาย timeframe เลือกระยะเวลา และเพิ่มเหรียญอื่น`}
+          className="flex h-12 min-w-0 items-center gap-2 border border-primary/60 px-2.5 text-left hover:bg-muted/50">
+          <Flask size={18} className="shrink-0 text-primary" />
+          <span className="min-w-0">
+            <span className="block truncate text-xs font-medium">ทดสอบหลาย TF / เหรียญ</span>
+            <span className="block truncate text-[11px] text-muted-foreground">{def.name}</span>
+          </span>
+        </button>
+        <button type="button" onClick={rankInLab} title="เปิดห้องทดสอบแล้วรันทุกกลยุทธ์บนเหรียญ + timeframe + ช่วงเวลาเดียวกับกราฟนี้"
+          className="flex h-12 min-w-0 items-center gap-2 border px-2.5 text-left hover:border-primary hover:bg-muted/50">
+          <ListNumbers size={18} className="shrink-0 text-primary" />
+          <span className="min-w-0">
+            <span className="block truncate text-xs font-medium">จัดอันดับทุกกลยุทธ์</span>
+            <span className="block truncate text-[11px] text-muted-foreground">บนข้อมูลกราฟนี้</span>
+          </span>
+        </button>
+      </div>
+      <StrategyPanel
+        def={def}
+        params={params}
+        onParam={setParam}
+        onResetParams={resetParams}
+        onOpenPicker={() => setPicker("strategy")}
+        config={config}
+        onConfig={setConfig}
+        result={result}
+        running={running || data.loading}
+        runError={data.loading ? null : runError}
+        warmup={strategyWarmup}
+        evalBars={evalBars}
+        onShowResults={showResults}
+        htf={{
+          enabled: htfCfg.enabled,
+          label: htfLabel,
+          applies: htfActive,
+          chartTf: interval,
+          loading: htfActive && htf.loading === htfCfg.interval,
+          error: htfActive ? htfError : null,
+          state: trend && bars.length ? trend.regime[bars.length - 1] : null,
+          since: trend && trend.sinceIdx >= 0 ? bars.time[trend.sinceIdx] : null,
+        }}
+        onClearHtf={() => setConfig((c) => ({ ...c, htf: { ...normalizeHtf(c.htf), enabled: false } }))}
+        onFindHtf={findFilterInLab}
+        onSendToBot={sendToBot}
+        sentPresetId={sentPreset?.key === botKey ? sentPreset.id : null}
+        onSave={() => void saveStrategy()}
+        saved={savedState}
+      />
+      <section className="space-y-2.5 border-t px-4 py-4">
+        <h3 className="flex items-center gap-1.5 text-xs font-semibold"><Flask size={14} /> ทดสอบ {def.name} ให้กว้างขึ้น</h3>
+        <p className="text-[11px] leading-snug text-muted-foreground">
+          ใช้ค่าที่ตั้งไว้ในหน้านี้ · รันในห้องทดสอบ ผลทุกรอบบันทึกไว้ให้เปิดดูย้อนหลังได้
+        </p>
+        <button type="button" onClick={() => setTestOpen(true)}
+          className="flex h-11 w-full items-center gap-2 bg-primary px-3 text-left text-xs font-medium text-primary-foreground hover:bg-primary/90">
+          <Flask size={16} className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">ทดสอบหลาย timeframe / ระยะเวลา / เหรียญ</span>
+          <CaretRight size={12} className="shrink-0" />
+        </button>
+        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+          <button type="button" onClick={findFilterInLab} title={`ลองตัวกรองเทรนด์ใหญ่ชุดแนะนำกับ ${def.name}`}
+            className="inline-flex min-h-8 items-center gap-1 font-medium text-foreground underline-offset-2 hover:underline">
+            <Funnel size={12} /> หาตัวกรองที่ดีสุด
+          </button>
+          <button type="button" onClick={addToLab} title="สะสม indicator หลายตัวไว้ทดสอบพร้อมกันในห้องทดสอบ"
+            className="inline-flex min-h-8 items-center gap-1 font-medium text-foreground underline-offset-2 hover:underline">
+            <Plus size={12} /> เพิ่มเข้ารายการทดสอบ
+          </button>
+          {labList !== null && (
+            <span>เพิ่มแล้ว · รายการมี {labList} ตัว · <Link href="/klines/lab" className="font-medium text-foreground underline-offset-2 hover:underline">เปิดห้องทดสอบ</Link></span>
+          )}
+        </p>
+      </section>
+    </>
+  );
 
   return (
-    <div className="min-h-dvh bg-background pb-[calc(4rem+env(safe-area-inset-bottom))] text-foreground lg:pb-0">
+    <div className="min-h-[calc(100dvh-var(--shell))] bg-background text-foreground">
       <TopBar
         symbol={symbol}
         interval={interval}
@@ -438,259 +514,169 @@ export default function KlinesPage() {
         <div className="mx-auto flex max-w-[1600px] items-start gap-2 border-b border-destructive/30 bg-destructive/5 px-4 py-2 text-xs text-destructive">
           <Warning size={14} className="mt-0.5 shrink-0" />
           <span className="flex-1">{data.error}</span>
-          <button type="button" onClick={() => setError(null)} aria-label="ปิด"><X size={14} /></button>
+          <button type="button" onClick={() => setError(null)} aria-label="ปิด" className="grid size-6 shrink-0 place-items-center"><X size={14} /></button>
         </div>
       )}
 
-      <main className="mx-auto max-w-[1600px] lg:grid lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-4 lg:p-4">
-        {/* ═══ Left: chart + results ═══ */}
-        <div className="min-w-0 space-y-4">
-          <section ref={chartRef} className={cn(leftVis("chart"), "scroll-mt-16")}>
-            <div className="border-b bg-card lg:border">
-              {/* Chart toolbar */}
-              <div className="flex items-center gap-1.5 border-b px-2 py-1.5">
-                {/* Chips scroll on their own so save / show-trades stay on screen on phones */}
-                <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none]">
+      <main className="mx-auto max-w-[1600px] p-3 lg:grid lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-4 lg:p-4">
+        {/* ═══ Chart + results — one column, read top to bottom ═══ */}
+        <div className="min-w-0 space-y-3">
+          {/* Phones: the timeframes are the first row of the page (the header carries them from `lg` up) */}
+          <IntervalBar interval={interval} onInterval={setInterval} className="lg:hidden" />
+
+          <SignalBanner result={result} busy={busyText} error={data.loading ? null : runError} live={liveData} name={def.name} />
+
+          <section ref={chartRef} className="scroll-mt-20 overflow-clip rounded-xl border bg-card">
+            {/* Chart toolbar */}
+            <div className="flex items-center gap-1.5 border-b px-2 py-2">
+              {/* Chips scroll on their own so the buttons on the right stay on screen on phones */}
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none]">
                 <button
                   type="button"
                   onClick={() => setPicker("strategy")}
-                  className="flex h-8 max-w-[42vw] shrink-0 items-center gap-1.5 bg-primary px-2.5 text-[11px] font-medium text-primary-foreground sm:max-w-none"
+                  className="flex h-9 max-w-[44vw] shrink-0 items-center gap-1.5 bg-primary px-2.5 text-xs font-semibold text-primary-foreground sm:max-w-none"
                   title={`เปลี่ยน indicator ของกลยุทธ์ · ${def.name}`}
                 >
-                  <Faders size={13} className="shrink-0" /> <span className="truncate">{def.name}</span>
+                  <Faders size={14} className="shrink-0" /> <span className="truncate">{def.name}</span>
+                </button>
+                <button type="button" onClick={() => setStrategyOpen(true)}
+                  className="flex h-9 shrink-0 items-center gap-1 border px-2.5 text-xs font-medium hover:bg-muted lg:hidden"
+                  aria-label="ตั้งค่ากลยุทธ์" title="ตั้งค่ากลยุทธ์ · พารามิเตอร์ ขนาดไม้ Stop loss ตัวกรองเทรนด์">
+                  <SlidersHorizontal size={14} /> ตั้งค่า
                 </button>
                 {chartIndicators.filter((c) => !c.isStrategy).map((c) => (
-                  <span key={c.def.id} className="flex h-8 shrink-0 items-center gap-1 border pl-2.5 text-[11px]">
+                  <span key={c.def.id} className="flex h-9 shrink-0 items-center gap-1 border pl-2.5 text-xs">
                     {c.def.name}
-                    <button type="button" onClick={() => setOverlayIds((prev) => prev.filter((x) => x !== c.def.id))} className="grid size-7 place-items-center text-muted-foreground hover:text-foreground" aria-label={`เอา ${c.def.name} ออก`}>
+                    <button type="button" onClick={() => setOverlayIds((prev) => prev.filter((x) => x !== c.def.id))} className="grid size-8 place-items-center text-muted-foreground hover:text-foreground" aria-label={`เอา ${c.def.name} ออก`}>
                       <X size={12} />
                     </button>
                   </span>
                 ))}
-                <button type="button" onClick={() => setPicker("overlay")} className="flex h-8 shrink-0 items-center gap-1 border border-dashed px-2.5 text-[11px] text-muted-foreground hover:text-foreground" aria-label="เพิ่ม Indicator บนกราฟ" title="เพิ่ม Indicator บนกราฟ">
-                  <Plus size={12} /><span className="max-[399px]:hidden">Indicator</span>
+                <button type="button" onClick={() => setPicker("overlay")} className="flex h-9 shrink-0 items-center gap-1 border border-dashed px-2.5 text-xs text-muted-foreground hover:text-foreground" aria-label="เพิ่ม Indicator บนกราฟ" title="เพิ่ม Indicator บนกราฟ">
+                  <Plus size={13} /><span className="max-sm:hidden">Indicator</span>
                 </button>
                 <button
                   type="button"
                   aria-expanded={showInfo}
                   onClick={() => setShowInfo((v) => !v)}
-                  className={cn("flex h-8 shrink-0 items-center gap-1 border px-2 text-[11px] transition-colors", showInfo ? "border-primary text-foreground" : "text-muted-foreground hover:text-foreground")}
+                  className={cn("flex h-9 shrink-0 items-center gap-1 border px-2 text-xs transition-colors", showInfo ? "border-primary text-foreground" : "text-muted-foreground hover:text-foreground")}
                   title="ความหมายของ indicator ที่เลือก"
                   aria-label="ความหมายของ indicator ที่เลือก"
                 >
-                  <Info size={13} /><span className="hidden sm:inline">ความหมาย</span>
+                  <Info size={14} /><span className="hidden sm:inline">ความหมาย</span>
                   <CaretDown size={10} className={cn("transition-transform", showInfo && "rotate-180")} />
                 </button>
-                </div>
-                <div className="ml-auto flex shrink-0 items-center gap-1">
-                  <TradeNav trades={result?.trades ?? null} current={focusNow?.trade ?? null} onFocus={focusOnChart} className="hidden sm:flex" />
-                  <button
-                    type="button"
-                    onClick={() => void saveStrategy()}
-                    disabled={!result || running}
-                    className={cn("flex h-8 shrink-0 items-center gap-1 px-2 text-[11px] disabled:opacity-40", savedState ? "text-primary" : "text-muted-foreground hover:text-foreground")}
-                    title={savedState ? "บันทึกแล้ว — กดเพื่อบันทึกผลล่าสุดทับรายการเดิม" : "บันทึกกลยุทธ์นี้ + ผลทดสอบลงฐานข้อมูลในเครื่อง"}
-                    aria-label={savedState ? "บันทึกแล้ว — บันทึกผลล่าสุดทับ" : "บันทึกกลยุทธ์นี้"}
-                  >
-                    <BookmarkSimple size={13} weight={savedState ? "fill" : "regular"} /><span className="hidden xl:inline">{savedState ? "บันทึกแล้ว" : "บันทึก"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowTrades((v) => !v)}
-                    className={cn("flex h-8 shrink-0 items-center gap-1 px-2 text-[11px]", showTrades ? "text-foreground" : "text-muted-foreground")}
-                    title="แสดง/ซ่อนจุดเข้า-ออกของเทรด"
-                    aria-label="แสดง/ซ่อนจุดเข้า-ออกของเทรด"
-                  >
-                    {showTrades ? <Eye size={13} /> : <EyeSlash size={13} />}<span className="hidden sm:inline">เทรด</span>
-                  </button>
-                </div>
               </div>
-
-              {/* What the selected indicators mean — the strategy opens first */}
-              {showInfo && (
-                <IndicatorList
-                  key={def.id}
-                  className="max-h-[50vh] overflow-y-auto border-b lg:max-h-[360px]"
-                  defaultOpen={def.id}
-                  items={chartIndicators.map((c) => ({ def: c.def, params: c.params, tag: c.isStrategy ? "กลยุทธ์" : "แสดงบนกราฟ" }))}
-                />
-              )}
-
-              {editing && (
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b bg-primary/5 px-3 py-1.5 text-[11px]">
-                  <span className="min-w-0 flex-1 truncate">แก้ไข <b>“{editing.name}”</b> จากที่บันทึกไว้ — ปรับค่าแล้วบันทึกทับได้</span>
-                  <button type="button" disabled={!result || running} onClick={() => void saveStrategy(editing.id)}
-                    className="h-7 shrink-0 bg-primary px-2 text-[11px] font-medium text-primary-foreground disabled:opacity-40">บันทึกทับ</button>
-                  <button type="button" disabled={!result || running} onClick={() => { void saveStrategy(); setEditing(null); }}
-                    className="h-7 shrink-0 border px-2 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-40">บันทึกเป็นรายการใหม่</button>
-                  <button type="button" onClick={() => setEditing(null)} aria-label="เลิกแก้ไข" className="grid size-6 shrink-0 place-items-center text-muted-foreground hover:text-foreground"><X size={12} /></button>
-                </div>
-              )}
-
-              {savedState === "just" && (
-                <p className="flex items-center gap-2 border-b bg-up/5 px-3 py-1.5 text-[11px] text-up" role="status">
-                  <BookmarkSimple size={13} weight="fill" className="shrink-0" />
-                  <span className="min-w-0 flex-1 truncate">บันทึก {def.name} · {csvSymbol ?? symbol} {interval} แล้ว</span>
-                  <Link href="/saved" className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground underline-offset-2 hover:underline">
-                    ดูที่บันทึกไว้ <CaretRight size={11} />
-                  </Link>
-                  <button type="button" onClick={() => setJustSaved(null)} aria-label="ปิด" className="grid size-6 shrink-0 place-items-center text-muted-foreground hover:text-foreground"><X size={12} /></button>
-                </p>
-              )}
-
-              {bars.length > 0 ? (
-                <PriceChart bars={bars} indicators={chartIndicators} trades={result?.trades ?? null} showTrades={showTrades} compact={!isDesktop} evalBars={evalBars} extraOverlays={htfOverlays} extraPanes={htfPanes} focus={focusNow} />
-              ) : (
-                <div className="grid h-[320px] place-items-center text-xs text-muted-foreground lg:h-[460px]">
-                  {data.loading ? `กำลังโหลด ${symbol} ${interval}…${data.progress ? ` ${data.progress.toLocaleString()} แท่ง` : ""}` : "ยังไม่มีข้อมูล — กดปุ่ม “ข้อมูล” ด้านบน"}
-                </div>
-              )}
-
-              {/* Mobile: entry-signal navigation gets its own full-width row (the toolbar is too narrow) */}
-              {bars.length > 0 && (
-                <div className="border-t px-2 py-1.5 sm:hidden">
-                  <TradeNav trades={result?.trades ?? null} current={focusNow?.trade ?? null} onFocus={focusOnChart} stretch className="w-full" />
-                </div>
-              )}
-
-              {/* Quick summary strip */}
-              <button ref={stripRef} type="button" onClick={showResults} disabled={!result} className="flex w-full scroll-mt-24 items-center gap-3 border-t px-3 py-2 text-left hover:bg-muted/40 disabled:hover:bg-transparent">
-                <div className="min-w-0 flex-1">
-                  <p className="text-[10px] text-muted-foreground">
-                    {data.loading ? "กำลังโหลดข้อมูล…" : running ? "กำลังทดสอบ…" : runError ?? "ผลทดสอบย้อนหลัง (ทบต้น)"}
-                  </p>
-                  <p className="flex flex-wrap items-baseline gap-x-2 text-[11px] tabular-nums">
-                    <span className={cn("text-base font-bold", result ? toneClass(result.totalReturnPct) : "text-muted-foreground")}>{result ? fmtPct(result.totalReturnPct) : "—"}</span>
-                    {result && (
-                      <>
-                        <span className="text-muted-foreground">{result.totalTrades} เทรด · ชนะ {result.winRate.toFixed(0)}%</span>
-                        <span className="inline-flex items-center gap-0.5"><TrendUp size={11} className="text-up" /><span className={toneClass(result.long.returnPct)}>{fmtPct(result.long.returnPct, 1)}</span></span>
-                        <span className="inline-flex items-center gap-0.5"><TrendDown size={11} className="text-down" /><span className={toneClass(result.short.returnPct)}>{fmtPct(result.short.returnPct, 1)}</span></span>
-                      </>
-                    )}
-                  </p>
-                </div>
-                {result?.openSide && (
-                  <span className={cn("shrink-0 px-2 py-1 text-[10px] font-semibold", result.openSide === "long" ? "bg-up text-up-foreground" : "bg-down text-down-foreground")}>
-                    ถือ {result.openSide === "long" ? "LONG" : "SHORT"}
-                  </span>
-                )}
-                <span className="flex shrink-0 items-center gap-0.5 text-[10px] text-muted-foreground lg:hidden">รายละเอียด <CaretDown size={11} /></span>
-              </button>
+              <div className="ml-auto flex shrink-0 items-center gap-1">
+                <TradeNav trades={result?.trades ?? null} current={focusNow?.trade ?? null} onFocus={focusOnChart} className="hidden sm:flex" />
+                {/* Phones save from the action row under the chart */}
+                <button
+                  type="button"
+                  onClick={() => void saveStrategy()}
+                  disabled={!result || running}
+                  className={cn("hidden h-9 shrink-0 items-center gap-1 px-2 text-xs disabled:opacity-40 lg:flex", savedState ? "text-primary" : "text-muted-foreground hover:text-foreground")}
+                  title={savedState ? "บันทึกแล้ว — กดเพื่อบันทึกผลล่าสุดทับรายการเดิม" : "บันทึกกลยุทธ์นี้ + ผลทดสอบลงฐานข้อมูลในเครื่อง"}
+                  aria-label={savedState ? "บันทึกแล้ว — บันทึกผลล่าสุดทับ" : "บันทึกกลยุทธ์นี้"}
+                >
+                  <BookmarkSimple size={14} weight={savedState ? "fill" : "regular"} /><span className="hidden xl:inline">{savedState ? "บันทึกแล้ว" : "บันทึก"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowTrades((v) => !v)}
+                  className={cn("flex h-9 min-w-9 shrink-0 items-center justify-center gap-1 px-2 text-xs", showTrades ? "text-foreground" : "text-muted-foreground")}
+                  title="แสดง/ซ่อนจุดเข้า-ออกของเทรด"
+                  aria-label="แสดง/ซ่อนจุดเข้า-ออกของเทรด"
+                >
+                  {showTrades ? <Eye size={15} /> : <EyeSlash size={15} />}<span className="hidden sm:inline">เทรด</span>
+                </button>
+              </div>
             </div>
+
+            {/* What the selected indicators mean — the strategy opens first */}
+            {showInfo && (
+              <IndicatorList
+                key={def.id}
+                className="max-h-[50vh] overflow-y-auto border-b lg:max-h-[360px]"
+                defaultOpen={def.id}
+                items={chartIndicators.map((c) => ({ def: c.def, params: c.params, tag: c.isStrategy ? "กลยุทธ์" : "แสดงบนกราฟ" }))}
+              />
+            )}
+
+            {editing && (
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5 border-b bg-primary/5 px-3 py-2 text-xs">
+                <span className="min-w-0 flex-1 basis-40 truncate">แก้ไข <b>“{editing.name}”</b> จากที่บันทึกไว้ — ปรับค่าแล้วบันทึกทับได้</span>
+                <button type="button" disabled={!result || running} onClick={() => void saveStrategy(editing.id)}
+                  className="h-8 shrink-0 bg-primary px-2.5 text-xs font-medium text-primary-foreground disabled:opacity-40">บันทึกทับ</button>
+                <button type="button" disabled={!result || running} onClick={() => { void saveStrategy(); setEditing(null); }}
+                  className="h-8 shrink-0 border px-2.5 text-xs text-muted-foreground hover:text-foreground disabled:opacity-40">บันทึกเป็นรายการใหม่</button>
+                <button type="button" onClick={() => setEditing(null)} aria-label="เลิกแก้ไข" className="grid size-8 shrink-0 place-items-center text-muted-foreground hover:text-foreground"><X size={13} /></button>
+              </div>
+            )}
+
+            {savedState === "just" && (
+              <p className="flex items-center gap-2 border-b bg-up/5 px-3 py-2 text-xs text-up" role="status">
+                <BookmarkSimple size={14} weight="fill" className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate">บันทึก {def.name} · {csvSymbol ?? symbol} {interval} แล้ว</span>
+                <Link href="/saved" className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground underline-offset-2 hover:underline">
+                  ดูที่บันทึกไว้ <CaretRight size={11} />
+                </Link>
+                <button type="button" onClick={() => setJustSaved(null)} aria-label="ปิด" className="grid size-7 shrink-0 place-items-center text-muted-foreground hover:text-foreground"><X size={12} /></button>
+              </p>
+            )}
+
+            {bars.length > 0 ? (
+              <PriceChart bars={bars} indicators={chartIndicators} trades={result?.trades ?? null} showTrades={showTrades} compact={!isDesktop} evalBars={evalBars} extraOverlays={htfOverlays} extraPanes={htfPanes} focus={focusNow} />
+            ) : (
+              <div className="grid h-[320px] place-items-center px-4 text-center text-xs text-muted-foreground lg:h-[460px]">
+                {data.loading ? `กำลังโหลด ${symbol} ${interval}…${data.progress ? ` ${data.progress.toLocaleString()} แท่ง` : ""}` : "ยังไม่มีข้อมูล — กดปุ่ม “ข้อมูล” ด้านบน"}
+              </div>
+            )}
+
+            {/* Phones: entry-signal navigation gets its own full-width row (the toolbar is too narrow) */}
+            {bars.length > 0 && (
+              <div className="border-t px-2 py-2 sm:hidden">
+                <TradeNav trades={result?.trades ?? null} current={focusNow?.trade ?? null} onFocus={focusOnChart} stretch className="w-full" />
+              </div>
+            )}
           </section>
 
-          {/* Mobile: directly under the chart (same tab); the sticky header there is two rows tall */}
-          <section ref={resultsRef} className={cn(leftVis("chart"), "scroll-mt-16 px-3 pb-4 lg:p-0")}>
+          <StatsStrip result={result} dim={running || data.loading} onClick={showResults} />
+
+          {/* Phones: what to do with this strategy (from `lg` up the same actions end the settings column) */}
+          <div className="flex gap-2 lg:hidden">
+            <button type="button" onClick={() => sendAndOpen("/trading/Binance")} disabled={!canSend}
+              className="flex h-12 min-w-0 flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-3 text-sm font-bold text-primary-foreground disabled:opacity-50">
+              <Robot size={20} className="shrink-0" /> <span className="truncate">ส่งไปบอทเทรด</span>
+            </button>
+            <button type="button" onClick={() => sendAndOpen("/alerts")} disabled={!canSend}
+              className="grid size-12 shrink-0 place-items-center rounded-xl border bg-card disabled:opacity-50"
+              aria-label="ให้ server เฝ้ากลยุทธ์นี้แล้วแจ้งเตือน" title="ให้ server เฝ้ากลยุทธ์นี้แล้วแจ้งเตือน">
+              <BellRinging size={20} />
+            </button>
+            <button type="button" onClick={() => void saveStrategy()} disabled={!result || running}
+              className={cn("grid size-12 shrink-0 place-items-center rounded-xl border bg-card disabled:opacity-50", savedState && "text-primary")}
+              aria-label={savedState ? "บันทึกแล้ว — บันทึกผลล่าสุดทับ" : "บันทึกกลยุทธ์นี้"} title={savedState ? "บันทึกแล้ว — กดเพื่อบันทึกผลล่าสุดทับ" : "บันทึกกลยุทธ์นี้ + ผลทดสอบ"}>
+              <BookmarkSimple size={20} weight={savedState ? "fill" : "regular"} />
+            </button>
+          </div>
+
+          <section ref={resultsRef} className="scroll-mt-20">
             <ResultsPanel result={result} def={def} mode={config.mode} bars={bars} running={running} onPickTrade={pickTrade} picked={focusNow?.trade ?? null} />
           </section>
         </div>
 
-        {/* ═══ Right: strategy ═══ */}
-        <aside className="lg:sticky lg:top-[57px] lg:max-h-[calc(100dvh-73px)] lg:self-start lg:overflow-y-auto lg:border lg:bg-card">
-          <section className={leftVis("strategy")}>
-            {/* Where the ranking tab was: the same ranking, run in the test lab on this chart's data */}
-            <div className="grid grid-cols-2 gap-1.5 border-b bg-card p-2 lg:sticky lg:top-0 lg:z-10">
-              <button type="button" onClick={() => setTestOpen(true)} title={`ทดสอบ ${def.name} บนหลาย timeframe เลือกระยะเวลา และเพิ่มเหรียญอื่น`}
-                className="flex h-11 min-w-0 items-center gap-2 border border-primary/60 px-2.5 text-left hover:bg-muted/50">
-                <Flask size={16} className="shrink-0 text-primary" />
-                <span className="min-w-0">
-                  <span className="block truncate text-[11px] font-medium">ทดสอบหลาย TF / เหรียญ</span>
-                  <span className="block truncate text-[10px] text-muted-foreground">{def.name}</span>
-                </span>
-              </button>
-              <button type="button" onClick={rankInLab} title="เปิดห้องทดสอบแล้วรันทุกกลยุทธ์บนเหรียญ + timeframe + ช่วงเวลาเดียวกับกราฟนี้"
-                className="flex h-11 min-w-0 items-center gap-2 border px-2.5 text-left hover:border-primary hover:bg-muted/50">
-                <ListNumbers size={16} className="shrink-0 text-primary" />
-                <span className="min-w-0">
-                  <span className="block truncate text-[11px] font-medium">จัดอันดับทุกกลยุทธ์</span>
-                  <span className="block truncate text-[10px] text-muted-foreground">บนข้อมูลกราฟนี้</span>
-                </span>
-              </button>
-            </div>
-            <StrategyPanel
-              def={def}
-              params={params}
-              onParam={setParam}
-              onResetParams={resetParams}
-              onOpenPicker={() => setPicker("strategy")}
-              config={config}
-              onConfig={setConfig}
-              result={result}
-              running={running || data.loading}
-              runError={data.loading ? null : runError}
-              warmup={strategyWarmup}
-              evalBars={evalBars}
-              onShowResults={showResults}
-              htf={{
-                enabled: htfCfg.enabled,
-                label: htfLabel,
-                applies: htfActive,
-                chartTf: interval,
-                loading: htfActive && htf.loading === htfCfg.interval,
-                error: htfActive ? htfError : null,
-                state: trend && bars.length ? trend.regime[bars.length - 1] : null,
-                since: trend && trend.sinceIdx >= 0 ? bars.time[trend.sinceIdx] : null,
-              }}
-              onClearHtf={() => setConfig((c) => ({ ...c, htf: { ...normalizeHtf(c.htf), enabled: false } }))}
-              onFindHtf={findFilterInLab}
-              onSendToBot={sendToBot}
-              sentPresetId={sentPreset?.key === botKey ? sentPreset.id : null}
-              onSave={() => void saveStrategy()}
-              saved={savedState}
-            />
-            <section className="space-y-2.5 border-t px-4 py-4">
-              <h3 className="flex items-center gap-1.5 text-xs font-semibold"><Flask size={14} /> ทดสอบ {def.name} ให้กว้างขึ้น</h3>
-              <p className="text-[11px] leading-snug text-muted-foreground">
-                ใช้ค่าที่ตั้งไว้ในหน้านี้ · รันในห้องทดสอบ ผลทุกรอบบันทึกไว้ให้เปิดดูย้อนหลังได้
-              </p>
-              <button type="button" onClick={() => setTestOpen(true)}
-                className="flex h-10 w-full items-center gap-2 bg-primary px-3 text-left text-[11px] font-medium text-primary-foreground hover:bg-primary/90">
-                <Flask size={15} className="shrink-0" />
-                <span className="min-w-0 flex-1 truncate">ทดสอบหลาย timeframe / ระยะเวลา / เหรียญ</span>
-                <CaretRight size={12} className="shrink-0" />
-              </button>
-              <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-muted-foreground">
-                <button type="button" onClick={findFilterInLab} title={`ลองตัวกรองเทรนด์ใหญ่ชุดแนะนำกับ ${def.name}`}
-                  className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-2 hover:underline">
-                  <Funnel size={11} /> หาตัวกรองที่ดีสุด
-                </button>
-                <button type="button" onClick={addToLab} title="สะสม indicator หลายตัวไว้ทดสอบพร้อมกันในห้องทดสอบ"
-                  className="inline-flex items-center gap-1 font-medium text-foreground underline-offset-2 hover:underline">
-                  <Plus size={11} /> เพิ่มเข้ารายการทดสอบ
-                </button>
-                {labList !== null && (
-                  <span>เพิ่มแล้ว · รายการมี {labList} ตัว · <Link href="/klines/lab" className="font-medium text-foreground underline-offset-2 hover:underline">เปิดห้องทดสอบ</Link></span>
-                )}
-              </p>
-            </section>
-          </section>
-        </aside>
+        {/* ═══ Desktop: strategy settings beside the chart ═══ */}
+        {isDesktop && (
+          <aside className="sticky top-[calc(var(--topbar)+1rem)] hidden max-h-[calc(100dvh-var(--topbar)-2rem)] self-start overflow-y-auto rounded-xl border bg-card lg:block">
+            {strategySettings}
+          </aside>
+        )}
       </main>
 
-      {/* ═══ Mobile bottom navigation ═══ */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-3 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
-        {NAV.map(({ tab, label, icon: Icon }) => {
-          const active = mobileTab === tab;
-          return (
-            <button
-              key={tab}
-              type="button"
-              onClick={() => { setMobileTab(tab); window.scrollTo({ top: 0 }); }}
-              className={cn("relative flex h-16 flex-col items-center justify-center gap-1 text-[10px] font-medium", active ? "text-foreground" : "text-muted-foreground")}
-              aria-current={active ? "page" : undefined}
-            >
-              {active && <span className="absolute inset-x-6 top-0 h-0.5 bg-primary" />}
-              <Icon size={20} weight={active ? "fill" : "regular"} />
-              {label}
-            </button>
-          );
-        })}
-        <Link href="/klines/lab" className="relative flex h-16 flex-col items-center justify-center gap-1 text-[10px] font-medium text-muted-foreground">
-          <Flask size={20} />
-          ห้องทดสอบ
-        </Link>
-      </nav>
+      {/* ═══ Phones / tablets: strategy settings in a sheet ═══ */}
+      <Sheet open={strategyOpen && !isDesktop} onClose={() => setStrategyOpen(false)} title="ตั้งค่ากลยุทธ์" description="ผลทดสอบคำนวณใหม่ทุกครั้งที่ปรับค่า">
+        {strategySettings}
+      </Sheet>
 
       {/* ═══ Sheets ═══ */}
       <IndicatorPicker

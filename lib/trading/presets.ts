@@ -7,6 +7,8 @@ import type { Interval } from "@/lib/types/kline";
 import type { BacktestConfig, BacktestResult, Params } from "@/lib/engine/types";
 
 export const PRESETS_KEY = "trading.presets";
+/** Fired on `window` when this tab changes the list (the `storage` event only reaches other tabs) */
+export const PRESETS_EVENT = "trading:presets";
 /** Oldest presets drop off past this */
 export const MAX_PRESETS = 50;
 /** Where the bot on /trading/Binance keeps its settings (see use-bot.ts) */
@@ -57,6 +59,7 @@ function store(list: BotPreset[]) {
   } catch {
     /* storage full / blocked */
   }
+  window.dispatchEvent(new Event(PRESETS_EVENT));
 }
 
 /** Same strategy + params + settings + market → replaces the older entry instead of duplicating it */

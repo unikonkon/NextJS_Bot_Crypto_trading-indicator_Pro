@@ -44,7 +44,7 @@ export function StorageInfo({ storage }: { storage: ServerStatus["storage"] }) {
           {storage === "file" && <p className="text-warn">ข้อมูลอยู่ในโฟลเดอร์ temp ของเครื่องที่รัน server — บน Vercel ต้องตั้ง Upstash</p>}
         </Place>
         <Place icon={<DeviceMobile size={15} />} title="ในเบราว์เซอร์เครื่องนี้">
-          <p>รายการ “เพิ่มจากกลยุทธ์ที่ทดสอบแล้ว” — เครื่องอื่นไม่เห็น และใช้รายการเดียวกับหน้า Binance Trading</p>
+          <p>รายการ “เพิ่มจากกลยุทธ์ที่ทดสอบแล้ว” — เครื่องอื่นไม่เห็น และใช้รายการเดียวกับแท็บบอท</p>
         </Place>
       </div>
 

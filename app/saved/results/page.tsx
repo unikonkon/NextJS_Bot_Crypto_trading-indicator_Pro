@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, CaretDown, ChartLine, ChartLineUp, Flask, Funnel, House, PencilSimple, Star, Table, Trash, Warning, X } from "@phosphor-icons/react";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { PageHeader, headerAction } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
@@ -265,7 +265,7 @@ export default function SavedResultsPage() {
           {def && <SourceBadge source={sourceOf(def)} />}
           <span className="truncate text-[11px] font-semibold">{name}</span>
           {bestIds.has(item.id) && <Star size={11} weight="fill" className="shrink-0 text-warn" aria-label="ผลดีที่สุดของ indicator นี้" />}
-          {item.id === defaultId && <span className="shrink-0 bg-primary px-1 text-[9px] font-semibold text-primary-foreground">หน้าแรก</span>}
+          {item.id === defaultId && <span className="shrink-0 rounded-sm bg-primary px-1 text-[9px] font-semibold text-primary-foreground">หน้าแรก</span>}
         </span>
         {(item.name !== name || tuned) && (
           <span className="block truncate text-[10px] text-muted-foreground" title={tuned || undefined}>
@@ -277,21 +277,17 @@ export default function SavedResultsPage() {
   };
 
   return (
-    <div className="min-h-dvh bg-background text-foreground">
-      <header className="sticky top-0 z-30 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        <div className="mx-auto flex max-w-[1400px] items-center gap-x-3 px-3 py-2 lg:px-4">
-          <Link href="/saved" className="flex h-9 items-center gap-1 border px-2.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
-            <ArrowLeft size={13} /> ที่บันทึกไว้
+    <div className="min-h-[calc(100dvh-var(--shell))] bg-background text-foreground">
+      <PageHeader
+        className="max-w-[1400px]"
+        title="ตารางเทียบผล"
+        sub="ผลที่บันทึกไว้ทั้งหมด เทียบกันในตารางเดียว"
+        back={
+          <Link href="/saved" className={headerAction} aria-label="กลับไปที่บันทึกไว้" title="กลับไปที่บันทึกไว้">
+            <ArrowLeft size={16} />
           </Link>
-          <h1 className="flex min-w-0 items-center gap-1.5 truncate text-sm font-semibold"><Table size={16} className="shrink-0" /> ตารางเทียบผล</h1>
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            <Link href="/klines/lab" className="inline-flex h-9 items-center gap-1 whitespace-nowrap border px-2.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
-              <Flask size={14} /><span className="hidden sm:inline">ห้องทดสอบ</span>
-            </Link>
-            <ThemeToggle />
-          </div>
-        </div>
-      </header>
+        }
+      />
 
       <main className="mx-auto max-w-[1400px] space-y-3 px-3 py-4 lg:px-4">
         {error && (

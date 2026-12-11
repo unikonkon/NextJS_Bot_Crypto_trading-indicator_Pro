@@ -105,7 +105,7 @@ function DeletePreset({ name, inUse, onDelete }: { name: string; inUse: boolean;
       type="button"
       disabled={inUse}
       onClick={() => (armed ? onDelete() : setArmed(true))}
-      title={inUse ? "บอทในหน้า Binance Trading เลือกกลยุทธ์นี้อยู่ — เปลี่ยนที่นั่นก่อนจึงลบได้" : "ลบออกจากรายการในเครื่องนี้"}
+      title={inUse ? "บอทในแท็บบอท เลือกกลยุทธ์นี้อยู่ — เปลี่ยนที่นั่นก่อนจึงลบได้" : "ลบออกจากรายการในเครื่องนี้"}
       aria-label={armed ? `ยืนยันลบ ${name}` : `ลบ ${name} ออกจากรายการ`}
       className={cn(
         "inline-flex h-8 shrink-0 items-center justify-center gap-1 border text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40",
@@ -134,7 +134,7 @@ function PresetRow({ p, market, watched, full, busy, botUses, onAdd, onDelete }:
         </p>
         {blocker && !watched && <p className="text-[10px] leading-snug text-warn">{blocker}</p>}
         {heavy && !blocker && !watched && <p className="text-[10px] leading-snug text-muted-foreground">Timeframe เล็กกว่า 5 นาที server ต้องคำนวณเกือบทุกนาที — ใช้โควตาแพ็กเกจฟรีมาก</p>}
-        {botUses && <p className="text-[10px] leading-snug text-muted-foreground">บอทในหน้า Binance Trading เลือกกลยุทธ์นี้อยู่</p>}
+        {botUses && <p className="text-[10px] leading-snug text-muted-foreground">บอทในแท็บบอท เลือกกลยุทธ์นี้อยู่</p>}
       </div>
       {watched ? (
         <span className="flex shrink-0 items-center gap-1 text-[10px] font-medium text-up"><Eye size={12} /> เฝ้าอยู่</span>
@@ -171,7 +171,7 @@ export function WatchesSection({ view, presets, botPreset, now, busy, initialMar
 
   return (
     <Section step={2} done={view.watches.length > 0} title="กลยุทธ์ที่ให้ server เฝ้า"
-      desc="ตรวจทุกครั้งที่แท่งเทียนปิด ด้วยเครื่องคำนวณเดียวกับหน้า Backtest และบอท — แจ้งเมื่อกลยุทธ์เปลี่ยนสถานะ (เข้า / ปิด / กลับด้าน)">
+      desc="ตรวจทุกครั้งที่แท่งเทียนปิด ด้วยเครื่องคำนวณเดียวกับหน้ากราฟ และบอท — แจ้งเมื่อกลยุทธ์เปลี่ยนสถานะ (เข้า / ปิด / กลับด้าน)">
       <div className="space-y-4">
         {view.watches.length === 0 ? (
           <Empty icon={<Eye size={22} />} title="ยังไม่ได้เฝ้ากลยุทธ์ใด">เลือกจากรายการด้านล่าง</Empty>
@@ -193,9 +193,9 @@ export function WatchesSection({ view, presets, botPreset, now, busy, initialMar
           </div>
           {presets.length === 0 ? (
             <Empty title="เครื่องนี้ยังไม่มีกลยุทธ์ที่ส่งมา">
-              <p>ไปหน้า Backtest → เลือก indicator และปรับค่าจนพอใจ → กด <b>“ส่งไปบอทเทรด”</b> แล้วกลับมาหน้านี้</p>
+              <p>ไปหน้ากราฟ → เลือก indicator และปรับค่าจนพอใจ → กด <b>“ส่งไปบอทเทรด”</b> แล้วกลับมาหน้านี้</p>
               <Link href="/klines" className="mt-3 inline-flex items-center gap-1 border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted">
-                ไปหน้า Backtest <ArrowRight size={12} />
+                ไปหน้ากราฟ <ArrowRight size={12} />
               </Link>
             </Empty>
           ) : (
@@ -213,7 +213,7 @@ export function WatchesSection({ view, presets, botPreset, now, busy, initialMar
                 {full && <span className="text-warn"> · ครบ {MAX_WATCHES} รายการแล้ว ลบรายการที่ไม่ใช้ก่อน</span>}
               </p>
               <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
-                <Trash size={10} className="inline" /> ลบ = เอาออกจากรายการในเครื่องนี้ (รวมถึงหน้า Binance Trading) · กลยุทธ์ที่ server เฝ้าอยู่แล้วยังเฝ้าต่อ — เลิกเฝ้าด้วยปุ่ม “ลบ” ด้านบน
+                <Trash size={10} className="inline" /> ลบ = เอาออกจากรายการในเครื่องนี้ (รวมถึงแท็บบอท) · กลยุทธ์ที่ server เฝ้าอยู่แล้วยังเฝ้าต่อ — เลิกเฝ้าด้วยปุ่ม “ลบ” ด้านบน
               </p>
             </>
           )}

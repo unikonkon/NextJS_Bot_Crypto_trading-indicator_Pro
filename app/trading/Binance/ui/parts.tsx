@@ -15,19 +15,19 @@ export function Section({ step, title, desc, action, children, className, done }
   done?: boolean;
 }) {
   return (
-    <section className={cn("border bg-card", className)}>
+    <section className={cn("rounded-xl border bg-card", className)}>
       <header className="flex items-start gap-3 border-b px-4 py-3">
         {step !== undefined && (
           <span className={cn(
-            "grid size-6 shrink-0 place-items-center text-[11px] font-bold tabular-nums",
+            "grid size-7 shrink-0 place-items-center rounded-lg text-xs font-bold tabular-nums",
             done ? "bg-emerald-500 text-white" : "bg-primary text-primary-foreground",
           )}>
             {done ? <CheckCircle size={14} weight="bold" /> : step}
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-semibold leading-6">{title}</h2>
-          {desc && <p className="text-[11px] leading-snug text-muted-foreground">{desc}</p>}
+          <h2 className="text-[15px] font-bold leading-7">{title}</h2>
+          {desc && <p className="text-xs leading-snug text-muted-foreground">{desc}</p>}
         </div>
         {action}
       </header>
@@ -53,7 +53,7 @@ export function Notice({ tone = "info", title, children, className }: {
   return (
     <div className={cn("flex gap-2.5 border p-3", t.box, className)}>
       <t.Icon size={16} weight="fill" className={cn("mt-px shrink-0", t.text)} />
-      <div className="min-w-0 space-y-1 text-[11px] leading-relaxed">
+      <div className="min-w-0 space-y-1 text-xs leading-relaxed">
         {title && <p className={cn("font-semibold", t.text)}>{title}</p>}
         {children && <div className="text-muted-foreground">{children}</div>}
       </div>
@@ -64,7 +64,7 @@ export function Notice({ tone = "info", title, children, className }: {
 export function Field({ label, hint, children, className }: { label: ReactNode; hint?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <label className={cn("block space-y-1.5", className)}>
-      <span className="block text-[11px] font-medium">{label}</span>
+      <span className="block text-xs font-medium">{label}</span>
       {children}
       {hint && <span className="block text-[10px] leading-snug text-muted-foreground">{hint}</span>}
     </label>
@@ -74,7 +74,7 @@ export function Field({ label, hint, children, className }: { label: ReactNode; 
 export function Stat({ label, value, sub, className, valueClass }: { label: ReactNode; value: ReactNode; sub?: ReactNode; className?: string; valueClass?: string }) {
   return (
     <div className={cn("bg-background px-3 py-2.5", className)}>
-      <p className="text-[10px] text-muted-foreground">{label}</p>
+      <p className="text-[11px] text-muted-foreground">{label}</p>
       <p className={cn("mt-0.5 text-sm font-semibold tabular-nums", valueClass)}>{value}</p>
       {sub && <p className="text-[10px] tabular-nums text-muted-foreground">{sub}</p>}
     </div>
@@ -93,7 +93,7 @@ export function Empty({ icon, title, children }: { icon?: ReactNode; title: Reac
 }
 
 export const selectClass =
-  "h-9 w-full border border-input bg-background px-2 text-xs outline-none focus-visible:border-ring disabled:opacity-50 dark:bg-input/30";
+  "h-10 w-full border border-input bg-background px-2 text-xs outline-none focus-visible:border-ring disabled:opacity-50 dark:bg-input/30";
 
 export function fmtQty(v: string | number, max = 8): string {
   const n = typeof v === "string" ? parseFloat(v) : v;

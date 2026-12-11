@@ -25,8 +25,8 @@ export function TradeNav({ trades, current, onFocus, stretch, className }: Props
   const idx = current && trades ? trades.indexOf(current) : -1;
   const go = (i: number) => { if (trades && i >= 0 && i < n) onFocus(trades[i]); };
   const btn = cn(
-    "flex shrink-0 items-center justify-center gap-1 px-2 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-35",
-    stretch ? "h-10 flex-1" : "h-8",
+    "flex shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-none px-2 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-35",
+    stretch ? "h-11 flex-1" : "h-9",
   );
   const label = stretch ? "inline" : "hidden sm:inline";
 
@@ -40,7 +40,7 @@ export function TradeNav({ trades, current, onFocus, stretch, className }: Props
         title="สัญญาณเข้าก่อนหน้า" aria-label="สัญญาณเข้าก่อนหน้า">
         <CaretLeft size={13} weight="bold" />
       </button>
-      <span className={cn("min-w-12 border-l px-1.5 text-center text-[10px] tabular-nums text-muted-foreground", stretch && "flex-[1.4] text-[11px]")}
+      <span className={cn("min-w-12 border-l px-1.5 text-center text-[11px] tabular-nums text-muted-foreground", stretch && "flex-[1.4] text-xs")}
         title={current ? describe(current) : undefined} aria-live="polite">
         {n === 0 ? "—" : idx >= 0 ? <><b className="font-semibold text-foreground">{idx + 1}</b>/{n}</> : `${n} เทรด`}
       </span>

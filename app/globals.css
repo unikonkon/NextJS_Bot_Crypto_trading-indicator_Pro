@@ -8,7 +8,7 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-mono);
+  --font-mono: var(--font-mono), var(--font-thai), ui-monospace, monospace;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -58,6 +58,15 @@
  *   light — warm paper: cream page, lighter sheets for cards, warm ink for text
  * up / down / warn are tuned per theme so small text stays readable
  * (≈ AA contrast on every surface) — use them instead of raw emerald / red / amber.
+ *
+ * Shape: soft corners. --radius is the corner of a bordered box; cards use rounded-xl, controls a step less.
+ *
+ * Space the app shell takes (components/app-shell.tsx) — 0 where that part is not shown:
+ *   --tabbar    phones: room kept at the end of every page for the floating menu at its full size
+ *   --dock-top  phones: where the menu's top edge is right now (it shrinks while scrolling down) —
+ *               for things floating just above it
+ *   --topbar    from `lg` up: the site header across the top
+ *   --shell     both together, for "fill the rest of the screen"
  */
 :root {
   --background: oklch(0.955 0.013 85);
@@ -88,7 +97,14 @@
   --chart-3: oklch(0.5 0.18 25);
   --chart-4: oklch(0.5 0.12 65);
   --chart-5: oklch(0.47 0.018 75);
-  --radius: 0.625rem;
+  --radius: 0.75rem;
+  /* Gap under the menu: clear of the iPhone home indicator, never tighter than 12px */
+  --dock-gap: max(0.75rem, calc(env(safe-area-inset-bottom, 0px) - 0.5rem));
+  --dock-h: 4.125rem;
+  --tabbar: calc(var(--dock-gap) + 4.625rem);
+  --dock-top: calc(var(--dock-gap) + var(--dock-h) + 0.5rem);
+  --topbar: 0px;
+  --shell: calc(var(--tabbar) + var(--topbar));
   --sidebar: oklch(0.94 0.014 85);
   --sidebar-foreground: oklch(0.27 0.012 70);
   --sidebar-primary: oklch(0.45 0.105 255);
@@ -138,6 +154,19 @@
   --sidebar-ring: oklch(0.72 0.085 250 / 60%);
 }
 
+/* The menu after scrolling down (AppShell sets the attribute) */
+:root[data-dock="compact"] {
+  --dock-h: 2.875rem;
+}
+
+@media (min-width: 64rem) {
+  :root {
+    --tabbar: 0px;
+    --dock-top: 0px;
+    --topbar: 3.5rem;
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -147,5 +176,24 @@
   }
   html {
     @apply font-mono;
+  }
+
+  /*
+   * Soft corners without a class on every element: controls, and anything drawn with a full `border`
+   * (a card, a list, a chip). A `rounded-*` utility on the element still wins.
+   * Bordered boxes also clip their content, so a header strip or a hover background follows the corner
+   * (`clip`, not `hidden`: sticky children keep working).
+   */
+  a,
+  button,
+  input,
+  select,
+  textarea,
+  :where(span, label, summary).border {
+    border-radius: calc(var(--radius) * 0.8);
+  }
+  :where(div, section, article, aside, details, form, ul, ol, li, p, nav, header, footer, fieldset).border {
+    border-radius: var(--radius);
+    overflow: clip;
   }
 }

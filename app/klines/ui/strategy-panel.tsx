@@ -164,9 +164,9 @@ function ParamField({ pd, value, onChange }: { pd: ParamDef; value: number; onCh
       </div>
       <div className="flex items-center gap-2">
         <div className="flex shrink-0">
-          <button type="button" aria-label="ลด" onClick={() => onChange(clamp(value - pd.step))} className="grid size-9 place-items-center border border-r-0 hover:bg-muted"><Minus size={12} /></button>
-          <NumInput value={value} onChange={onChange} min={pd.min} max={pd.max} step={pd.step} className="h-9 w-16" ariaLabel={pd.label} />
-          <button type="button" aria-label="เพิ่ม" onClick={() => onChange(clamp(value + pd.step))} className="grid size-9 place-items-center border border-l-0 hover:bg-muted"><Plus size={12} /></button>
+          <button type="button" aria-label="ลด" onClick={() => onChange(clamp(value - pd.step))} className="grid size-10 place-items-center rounded-r-none border border-r-0 hover:bg-muted"><Minus size={13} /></button>
+          <NumInput value={value} onChange={onChange} min={pd.min} max={pd.max} step={pd.step} className="h-10 w-16 rounded-none" ariaLabel={pd.label} />
+          <button type="button" aria-label="เพิ่ม" onClick={() => onChange(clamp(value + pd.step))} className="grid size-10 place-items-center rounded-l-none border border-l-0 hover:bg-muted"><Plus size={13} /></button>
         </div>
         {sliderOk && (
           <input
@@ -176,7 +176,7 @@ function ParamField({ pd, value, onChange }: { pd: ParamDef; value: number; onCh
             step={pd.step}
             value={value}
             onChange={(e) => onChange(clamp(parseFloat(e.target.value)))}
-            className="h-9 min-w-0 flex-1 accent-primary"
+            className="h-10 min-w-0 flex-1 accent-primary"
             aria-label={pd.label}
           />
         )}
@@ -406,8 +406,8 @@ export function StrategyPanel(props: Props) {
       </section>
 
       {/* Live result */}
-      {/* sits just above the fixed mobile bottom nav (h-16 + safe area) */}
-      <section className="sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] -mx-4 border-t bg-background/95 px-4 py-3 backdrop-blur lg:static lg:mx-0 lg:border lg:px-3">
+      {/* stays at the bottom of the settings sheet (phones) while the values above are changed */}
+      <section className="sticky bottom-0 -mx-4 border-t bg-background/95 px-4 py-3 backdrop-blur lg:static lg:mx-0 lg:rounded-xl lg:border lg:px-3">
         {runError ? (
           <p className="flex gap-1.5 text-[11px] text-warn"><Warning size={14} className="shrink-0" />{runError}</p>
         ) : (

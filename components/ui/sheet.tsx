@@ -42,9 +42,9 @@ export function Sheet({ open, onClose, title, description, children, footer, cla
       <div className="absolute inset-0 bg-black/50 animate-in fade-in-0" onClick={onClose} />
       <div
         className={cn(
-          "absolute flex flex-col bg-background text-foreground ring-1 ring-foreground/10 shadow-xl",
-          "inset-x-0 bottom-0 max-h-[88dvh] animate-in slide-in-from-bottom-8",
-          "sm:inset-y-0 sm:left-auto sm:right-0 sm:max-h-none sm:w-[440px] sm:slide-in-from-bottom-0 sm:slide-in-from-right-8",
+          "absolute flex flex-col overflow-hidden bg-background text-foreground ring-1 ring-foreground/10 shadow-xl",
+          "inset-x-0 bottom-0 max-h-[88dvh] rounded-t-2xl animate-in slide-in-from-bottom-8",
+          "sm:inset-y-0 sm:left-auto sm:right-0 sm:max-h-none sm:w-[440px] sm:rounded-none sm:rounded-l-2xl sm:slide-in-from-bottom-0 sm:slide-in-from-right-8",
           className,
         )}
       >
@@ -57,7 +57,7 @@ export function Sheet({ open, onClose, title, description, children, footer, cla
           <button
             type="button"
             onClick={onClose}
-            className="-mr-1 grid size-9 shrink-0 place-items-center text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="-mr-1 grid size-10 shrink-0 place-items-center text-muted-foreground hover:bg-muted hover:text-foreground"
             aria-label="ปิด"
           >
             <X size={18} />

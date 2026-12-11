@@ -41,7 +41,7 @@ export function Step({ n, title, summary, open, onToggle, optional, children }: 
   return (
     <section className={cn("border bg-card", open && "border-primary/50")}>
       <button type="button" aria-expanded={open} onClick={onToggle} className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left hover:bg-muted/40">
-        <span className="mt-px grid size-5 shrink-0 place-items-center bg-primary text-[10px] font-bold text-primary-foreground">{n}</span>
+        <span className="mt-px grid size-6 shrink-0 place-items-center rounded-md bg-primary text-[11px] font-bold text-primary-foreground">{n}</span>
         <span className="min-w-0 flex-1">
           <span className="block text-xs font-semibold">{title}{optional && <span className="ml-1.5 font-normal text-muted-foreground">ไม่บังคับ</span>}</span>
           <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">{summary}</span>

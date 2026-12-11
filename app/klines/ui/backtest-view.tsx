@@ -150,7 +150,7 @@ export function BacktestView({ setup, actions }: {
           </p>
         </div>
         {r.openSide ? (
-          <span className={cn("inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold", r.openSide === "long" ? "bg-up text-up-foreground" : "bg-down text-down-foreground")}>
+          <span className={cn("inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold", r.openSide === "long" ? "bg-up text-up-foreground" : "bg-down text-down-foreground")}>
             {r.openSide === "long" ? <TrendUp size={13} weight="bold" /> : <TrendDown size={13} weight="bold" />} ถือ {r.openSide === "long" ? "Long" : "Short"} อยู่
           </span>
         ) : (

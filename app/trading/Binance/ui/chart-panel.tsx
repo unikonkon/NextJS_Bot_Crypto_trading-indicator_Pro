@@ -130,7 +130,7 @@ export function ChartPanel({ bot }: { bot: Bot }) {
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[10px] text-muted-foreground">
             <button type="button" role="switch" aria-checked={showTrades} onClick={() => setShowTrades(!showTrades)}
               className={cn("flex h-7 items-center gap-1.5 border px-2 font-medium", showTrades ? "border-primary/60 text-foreground" : "hover:text-foreground")}>
-              <span className={cn("size-2.5 border", showTrades ? "border-primary bg-primary" : "border-muted-foreground/50")} />
+              <span className={cn("size-2.5 rounded-[3px] border", showTrades ? "border-primary bg-primary" : "border-muted-foreground/50")} />
               จุดเข้า-ออกของ Backtest
             </button>
             {showTrades ? (

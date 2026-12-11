@@ -130,7 +130,7 @@ export function IndicatorPicker({ open, onClose, title, description, selected, o
                 className="min-w-0 flex-1 px-4 py-3 text-left hover:bg-muted/50"
               >
                 <div className="flex items-center gap-2">
-                  <span className={cn("grid size-4 shrink-0 place-items-center border", isSel ? "border-primary bg-primary text-primary-foreground" : "border-border")}>
+                  <span className={cn("grid size-4 shrink-0 place-items-center rounded-[4px] border", isSel ? "border-primary bg-primary text-primary-foreground" : "border-border")}>
                     {isSel && <Check size={10} weight="bold" />}
                   </span>
                   <SourceBadge source={sourceOf(d)} />

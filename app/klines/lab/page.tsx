@@ -8,10 +8,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  ArrowLeft, BookmarkSimple, CaretDown, ChartLine, Check, CircleNotch, Clock, ClockCounterClockwise, Database, FileCsv, Flask, Funnel, GearSix,
+  BookmarkSimple, CaretDown, ChartLine, Check, CircleNotch, Clock, ClockCounterClockwise, Database, FileCsv, Funnel, GearSix,
   Lightning, ListBullets, Play, Plus, Stop, Trash, Warning, X,
 } from "@phosphor-icons/react";
 import type { CsvFileInfo } from "@/app/api/dataShowUI/route";
+import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Sheet } from "@/components/ui/sheet";
 import { Segmented } from "@/components/ui/segmented";
@@ -359,19 +360,14 @@ export default function LabPage() {
   };
 
   return (
-    <div className="min-h-dvh bg-background pb-36 text-foreground lg:pb-6">
-      <header className="sticky top-0 z-30 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        <div className="mx-auto flex max-w-[1400px] items-center gap-x-3 px-3 py-2 lg:px-4">
-          <Link href="/klines" className="flex h-9 items-center gap-1 border px-2.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
-            <ArrowLeft size={13} /> กราฟ
-          </Link>
-          <h1 className="flex min-w-0 items-center gap-1.5 truncate text-sm font-semibold"><Flask size={16} /> ห้องทดสอบ</h1>
-          {running && <span className="flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground"><CircleNotch size={11} className="animate-spin" /> กำลังรัน</span>}
-          <Link href="/saved" className="ml-auto inline-flex h-9 items-center gap-1 border px-2.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
-            <BookmarkSimple size={14} /><span className="hidden sm:inline">ที่บันทึกไว้</span>
-          </Link>
-        </div>
-      </header>
+    <div className="min-h-[calc(100dvh-var(--shell))] bg-background pb-36 text-foreground lg:pb-6">
+      <PageHeader
+        className="max-w-[1400px]"
+        title="ห้องทดสอบ"
+        sub={running
+          ? <span className="flex items-center gap-1.5"><CircleNotch size={12} className="shrink-0 animate-spin" /> กำลังรัน — เปิดหน้าอื่นได้ ผลยังรันต่อ</span>
+          : "หลายเหรียญ × หลาย timeframe × หลายกลยุทธ์ แล้วจัดอันดับ"}
+      />
 
       {error && (
         <div className="mx-auto flex max-w-[1400px] items-start gap-2 border-b border-destructive/30 bg-destructive/5 px-4 py-2 text-xs text-destructive">
@@ -383,7 +379,7 @@ export default function LabPage() {
 
       <main className="mx-auto max-w-[1400px] gap-4 px-3 py-4 lg:grid lg:grid-cols-[430px_minmax(0,1fr)] lg:px-4">
         {/* ═══ Plan ═══ */}
-        <div className="space-y-3 lg:sticky lg:top-16 lg:max-h-[calc(100dvh-5rem)] lg:self-start lg:overflow-y-auto">
+        <div className="space-y-3 lg:sticky lg:top-[calc(var(--topbar)+1rem)] lg:max-h-[calc(100dvh-var(--topbar)-2rem)] lg:self-start lg:overflow-y-auto">
           <div className="space-y-1.5">
             <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"><Lightning size={12} /> เริ่มจากชุดสำเร็จ</p>
             <div className="flex gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none]">
@@ -419,7 +415,7 @@ export default function LabPage() {
                     return (
                       <button key={f.file} type="button" role="checkbox" aria-checked={on} onClick={() => set({ files: toggle(plan.files, f.file) })}
                         className="flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left hover:bg-muted/50">
-                        <span className={cn("grid size-4 shrink-0 place-items-center border", on ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50")}>
+                        <span className={cn("grid size-4 shrink-0 place-items-center rounded-[4px] border", on ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50")}>
                           {on && <Check size={11} weight="bold" />}
                         </span>
                         <FileCsv size={15} className="shrink-0 text-muted-foreground" />
@@ -640,8 +636,8 @@ export default function LabPage() {
             )}
           </Step>
 
-          {/* Run bar — pinned to the bottom on mobile */}
-          <div className="fixed inset-x-0 bottom-0 z-20 border-t bg-background/95 px-3 py-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))] backdrop-blur lg:sticky lg:inset-x-auto lg:bottom-0 lg:z-10 lg:border lg:bg-card lg:p-3">
+          {/* Run bar — on phones it floats just above the menu and follows it as the menu shrinks */}
+          <div className="fixed inset-x-3 bottom-[var(--dock-top)] z-20 rounded-xl border bg-background/95 px-3 py-2.5 shadow-lg backdrop-blur transition-[bottom] duration-200 motion-reduce:transition-none lg:sticky lg:inset-x-auto lg:bottom-0 lg:z-10 lg:bg-card lg:p-3 lg:shadow-none">
             <p className="text-[11px] leading-snug tabular-nums">
               {size.sets.length} ชุดข้อมูล × {size.strategies.length} กลยุทธ์{plan.filterOn && " × (ตัวกรอง + ไม่กรอง)"} = <b>{size.runs.toLocaleString()} รอบ</b>
               <span className={cn("ml-1.5 px-1 py-px text-[10px] font-medium", level === "เล็ก" || level === "กลาง" ? "bg-muted text-muted-foreground" : "bg-warn/15 text-warn")}>ชุด{level}</span>
@@ -707,7 +703,7 @@ export default function LabPage() {
                     </span>
                     <span className="shrink-0 text-muted-foreground">{Math.round(prog.ratio * 100)}%{live && ` · เหลือประมาณ ${fmtDur(prog.left)}`}</span>
                   </div>
-                  <div className="h-1.5 w-full bg-muted"><div className="h-full bg-primary transition-[width]" style={{ width: `${Math.round(prog.ratio * 100)}%` }} /></div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted"><div className="h-full bg-primary transition-[width]" style={{ width: `${Math.round(prog.ratio * 100)}%` }} /></div>
                 </>
               )}
 

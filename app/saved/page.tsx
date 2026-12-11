@@ -7,8 +7,8 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowLeft, BookmarkSimple, CaretRight, ChartLineUp, Database, Flask, Funnel, House, Table, Warning, X } from "@phosphor-icons/react";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { BookmarkSimple, CaretRight, ChartLineUp, Database, Flask, Funnel, House, Table, Warning, X } from "@phosphor-icons/react";
+import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
@@ -82,26 +82,12 @@ export default function SavedPage() {
   const act = (work: Promise<unknown>) => work.then(reload).catch((err) => setError(err instanceof Error ? err.message : String(err)));
 
   return (
-    <div className="min-h-dvh bg-background text-foreground">
-      <header className="sticky top-0 z-30 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        <div className="mx-auto flex max-w-5xl items-center gap-x-3 px-3 py-2 lg:px-4">
-          <Link href="/klines" className="flex h-9 items-center gap-1 border px-2.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
-            <ArrowLeft size={13} /> กราฟ
-          </Link>
-          <h1 className="flex min-w-0 items-center gap-1.5 truncate text-sm font-semibold">
-            <BookmarkSimple size={15} weight="fill" className="shrink-0 text-primary" /> ที่บันทึกไว้
-          </h1>
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            <Link href="/klines/lab" className="inline-flex h-9 items-center gap-1 whitespace-nowrap border px-2.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
-              <Flask size={14} /><span className="hidden sm:inline">ห้องทดสอบ</span>
-            </Link>
-            <Link href="/trading/Binance" className="hidden h-9 items-center whitespace-nowrap border px-2.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground sm:inline-flex">
-              Binance Trading
-            </Link>
-            <ThemeToggle />
-          </div>
-        </div>
-      </header>
+    <div className="min-h-[calc(100dvh-var(--shell))] bg-background text-foreground">
+      <PageHeader
+        className="max-w-5xl"
+        title="ที่บันทึกไว้"
+        sub={list ? `${list.length} ผลที่บันทึก · เก็บในเครื่องนี้` : "กลยุทธ์ + ผลทดสอบ และข้อมูลแท่งเทียนที่เก็บในเครื่องนี้"}
+      />
 
       <main className="mx-auto max-w-5xl space-y-4 px-3 py-4 lg:px-4">
         {error && (
@@ -160,7 +146,7 @@ export default function SavedPage() {
           <>
             {/* ═══ The comparison table ═══ */}
             <Link href="/saved/results" className="flex items-center gap-3 border border-primary/50 bg-card px-3 py-3 hover:bg-muted/40">
-              <span className="grid size-10 shrink-0 place-items-center bg-primary text-primary-foreground"><Table size={20} /></span>
+              <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground"><Table size={20} /></span>
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-semibold">ตารางเทียบผลทั้งหมด</span>
                 <span className="block text-[11px] leading-snug text-muted-foreground">

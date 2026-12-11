@@ -5,9 +5,8 @@
  * when one of them changes position, also while the app is closed. Nothing is traded from here.
  */
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import Link from "next/link";
-import { ArrowLeft, BellRinging, BellSimpleSlash, CircleNotch, LockKey, PaperPlaneTilt, Robot, Warning, XCircle } from "@phosphor-icons/react";
-import { ThemeToggle } from "@/components/theme-toggle";
+import { BellRinging, BellSimpleSlash, CircleNotch, LockKey, PaperPlaneTilt, Warning, XCircle } from "@phosphor-icons/react";
+import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -258,28 +257,17 @@ export default function AlertsPage() {
   const canUse = !!status?.password && !!status.storage;
 
   return (
-    <div className="min-h-dvh bg-background text-foreground">
-      <header className="sticky top-0 z-30 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-        <div className="mx-auto flex max-w-3xl items-center gap-x-3 px-3 py-2 lg:px-4">
-          <Link href="/klines" className="flex h-9 items-center gap-1 border px-2.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
-            <ArrowLeft size={13} /> กราฟ
-          </Link>
-          <h1 className="flex min-w-0 items-center gap-1.5 truncate text-sm font-semibold">
-            <BellRinging size={15} weight="fill" className="shrink-0 text-primary" /> แจ้งเตือนสัญญาณ
-          </h1>
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            <Link href="/trading/Binance" aria-label="Binance Trading" className="inline-flex h-9 items-center gap-1 whitespace-nowrap border px-2.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground">
-              <Robot size={14} /><span className="hidden sm:inline">Binance Trading</span>
-            </Link>
-            <ThemeToggle />
-          </div>
-        </div>
-      </header>
+    <div className="min-h-[calc(100dvh-var(--shell))] bg-background text-foreground">
+      <PageHeader
+        className="max-w-3xl"
+        title="แจ้งเตือนสัญญาณ"
+        sub={view ? `server เฝ้าอยู่ ${view.watches.length} กลยุทธ์ · แจ้งแม้ปิดแอป` : "server เฝ้ากลยุทธ์แล้วแจ้งเข้าเครื่อง / Telegram"}
+      />
 
       <main className="mx-auto max-w-3xl space-y-4 px-3 py-4 lg:px-4">
-        <p className="text-[11px] leading-relaxed text-muted-foreground">
+        <p className="text-xs leading-relaxed text-muted-foreground">
           server จะเฝ้ากลยุทธ์ที่เลือกไว้ แล้วแจ้งเมื่อถึงจังหวะเข้า / ปิด <b className="text-foreground">แม้ปิดแอปหรือล็อกจออยู่</b>
-          {" "}· หน้านี้ไม่ส่งคำสั่งซื้อขายและไม่ใช้ API Key — ได้แจ้งเตือนแล้วเข้ามาเทรดเองที่หน้า Binance Trading
+          {" "}· หน้านี้ไม่ส่งคำสั่งซื้อขายและไม่ใช้ API Key — ได้แจ้งเตือนแล้วเข้ามาเทรดเองที่แท็บ “บอท”
         </p>
 
         {!boot ? (

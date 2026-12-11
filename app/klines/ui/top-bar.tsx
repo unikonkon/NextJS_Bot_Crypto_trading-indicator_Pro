@@ -1,14 +1,11 @@
 "use client";
 
-import Link from "next/link";
-import { useSyncExternalStore } from "react";
-import { BellRinging, BookmarkSimple, CaretDown, Database, CircleNotch, Flask, Robot } from "@phosphor-icons/react";
+import { CaretDown, Database, CircleNotch } from "@phosphor-icons/react";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { Button } from "@/components/ui/button";
+import { headerAction } from "@/components/page-header";
 import { cn } from "@/lib/utils";
 import { INTERVALS, type Interval } from "@/lib/types/kline";
 import { fmtPct, fmtPrice, toneClass } from "../lib/format";
-import { getLabServerState, getLabState, subscribeLab } from "../lab/lib/runner";
 
 const QUICK_INTERVALS: Interval[] = ["5m", "15m", "30m", "1h", "2h", "4h", "1d"];
 
@@ -19,9 +16,40 @@ function compactBars(n: number): string {
   return `${k >= 100 || Number.isInteger(k) ? Math.round(k) : k.toFixed(1)}K`;
 }
 
-/** Header link: a 32px icon square on phones, roomier from `sm` up */
-const NAV_LINK =
-  "relative inline-flex h-8 min-w-8 items-center justify-center gap-1 whitespace-nowrap border px-0 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground sm:h-9 sm:min-w-9 sm:px-2 md:px-2.5";
+/** Timeframe picker: the common ones as one segmented row, the rest in a select */
+export function IntervalBar({ interval, onInterval, className }: { interval: Interval; onInterval: (i: Interval) => void; className?: string }) {
+  const other = !QUICK_INTERVALS.includes(interval);
+  return (
+    <div role="group" aria-label="ช่วงเวลาของแท่งเทียน" className={cn("flex gap-0.5 rounded-xl bg-muted p-1", className)}>
+      {QUICK_INTERVALS.map((i) => (
+        <button
+          key={i}
+          type="button"
+          aria-pressed={interval === i}
+          onClick={() => onInterval(i)}
+          className={cn(
+            "h-10 min-w-0 flex-1 rounded-lg text-[13px] tabular-nums transition-colors lg:h-9 lg:w-12 lg:flex-none",
+            interval === i ? "bg-primary font-semibold text-primary-foreground shadow-sm" : "font-medium text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {i}
+        </button>
+      ))}
+      <select
+        value={other ? interval : ""}
+        onChange={(e) => e.target.value && onInterval(e.target.value as Interval)}
+        className={cn(
+          "h-10 min-w-0 flex-1 rounded-lg px-0.5 text-center text-[13px] outline-none lg:h-9 lg:w-16 lg:flex-none",
+          other ? "bg-primary font-semibold text-primary-foreground" : "bg-transparent font-medium text-muted-foreground",
+        )}
+        aria-label="ช่วงเวลาอื่น"
+      >
+        <option value="">อื่นๆ</option>
+        {INTERVALS.filter((i) => !QUICK_INTERVALS.includes(i)).map((i) => <option key={i} value={i}>{i}</option>)}
+      </select>
+    </div>
+  );
+}
 
 interface Props {
   symbol: string;
@@ -35,111 +63,41 @@ interface Props {
   onOpenSymbol: () => void;
 }
 
+/**
+ * Header of the chart page: the pair and its price, the data button, and (from `lg` up) the timeframes.
+ * On phones the timeframes are the first row of the page instead, so the bar stays one row tall.
+ */
 export function TopBar({ symbol, interval, onInterval, lastClose, changePct, barCount, loading, onOpenData, onOpenSymbol }: Props) {
-  // A lab run keeps going while the chart is used — show it on the link
-  const labRunning = useSyncExternalStore(subscribeLab, getLabState, getLabServerState).run?.status === "running";
   return (
-    <header className="sticky top-0 z-30 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-      <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-2 gap-y-2 px-3 py-2 max-[379px]:gap-x-1.5 sm:gap-x-3 lg:px-4">
-        <span className="hidden items-center gap-2 text-sm font-semibold tracking-tight xl:flex">
-          {/* eslint-disable-next-line @next/next/no-img-element -- tiny static SVG, no optimisation needed */}
-          <img src="/icon.svg" alt="" width={22} height={22} className="size-[22px]" />
-          indicators
-        </span>
-
-        {/* Symbol — on phones it takes the space left beside the actions (basis-0)
-            so both stay on one row, truncating instead of wrapping */}
-        <button type="button" onClick={onOpenSymbol} className="flex min-w-0 items-center gap-2 px-1 py-1 hover:bg-muted max-sm:flex-1 max-sm:basis-0" aria-label="เลือกคู่เหรียญ">
-          <div className="min-w-0 text-left">
-            <p className="flex min-w-0 items-center gap-1 text-sm font-bold leading-tight"><span className="truncate">{symbol}</span><CaretDown size={12} className="shrink-0 text-muted-foreground" /></p>
-            <p className="truncate text-[10px] tabular-nums leading-tight">
-              {lastClose !== null ? fmtPrice(lastClose) : "—"}{" "}
-              {changePct !== null && <span className={toneClass(changePct)}>{fmtPct(changePct)}</span>}
-            </p>
-          </div>
+    <header className="sticky top-0 z-30 border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 lg:static lg:border-b-0 lg:backdrop-blur-none">
+      <div className="mx-auto flex min-h-16 max-w-[1600px] items-center gap-3 px-4 py-2 lg:min-h-0 lg:pb-0 lg:pt-4">
+        <button type="button" onClick={onOpenSymbol} className="-ml-1.5 flex min-w-0 flex-col items-start px-1.5 py-1 text-left hover:bg-muted max-lg:flex-1 max-lg:basis-0" aria-label="เลือกคู่เหรียญ">
+          <span className="flex max-w-full items-center gap-1.5 text-xl font-bold leading-tight tracking-tight">
+            <span className="truncate">{symbol}</span><CaretDown size={14} weight="bold" className="shrink-0 text-muted-foreground" />
+          </span>
+          <span className="max-w-full truncate text-xs tabular-nums leading-tight text-muted-foreground">
+            {lastClose !== null ? fmtPrice(lastClose) : "—"}{" "}
+            {changePct !== null && <span className={cn("font-semibold", toneClass(changePct))}>{fmtPct(changePct)}</span>}
+          </span>
         </button>
 
-        {/* Interval chips — second row on mobile */}
-        <div className="order-last -mx-3 flex w-[calc(100%+1.5rem)] items-center gap-0.5 overflow-x-auto px-3 sm:gap-1 [scrollbar-width:none] sm:order-none sm:mx-0 sm:w-auto sm:px-0">
-          {QUICK_INTERVALS.map((i) => (
-            <button
-              key={i}
-              type="button"
-              onClick={() => onInterval(i)}
-              className={cn(
-                "h-8 min-w-10 shrink-0 px-2 text-xs font-medium tabular-nums transition-colors max-sm:flex-1 sm:min-w-11",
-                interval === i ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
-              )}
-            >
-              {i}
-            </button>
-          ))}
-          <select
-            value={QUICK_INTERVALS.includes(interval) ? "" : interval}
-            onChange={(e) => e.target.value && onInterval(e.target.value as Interval)}
-            className={cn("h-8 shrink-0 border bg-background px-1.5 text-xs outline-none", !QUICK_INTERVALS.includes(interval) && "border-primary font-medium")}
-            aria-label="ช่วงเวลาอื่น"
-          >
-            <option value="">อื่นๆ</option>
-            {INTERVALS.filter((i) => !QUICK_INTERVALS.includes(i)).map((i) => <option key={i} value={i}>{i}</option>)}
-          </select>
-        </div>
+        <IntervalBar interval={interval} onInterval={onInterval} className="hidden lg:flex" />
 
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          <Button variant="outline" size="lg" onClick={onOpenData} className="gap-1.5 px-2 max-sm:h-8 sm:px-2.5" aria-label="ข้อมูลแท่งเทียน">
-            {/* The icon goes on very narrow phones (< 380px) so the row still fits */}
-            {loading ? <CircleNotch size={14} className="animate-spin" /> : <Database size={14} className="max-[379px]:hidden" />}
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <button type="button" onClick={onOpenData} className={cn(headerAction, "text-foreground")} aria-label="ข้อมูลแท่งเทียน" title="ข้อมูลแท่งเทียน · จำนวนแท่ง ช่วงเวลา ไฟล์ CSV">
+            {loading ? <CircleNotch size={16} className="animate-spin" /> : <Database size={16} />}
             {barCount > 0 ? (
               <>
-                {/* Phone: "40K" / "2.2K" so the row keeps room for the links */}
-                <span className="tabular-nums sm:hidden">{compactBars(barCount)}</span>
+                <span className="tabular-nums sm:hidden">{compactBars(barCount)} แท่ง</span>
                 <span className="hidden tabular-nums sm:inline">{barCount.toLocaleString()} แท่ง</span>
               </>
             ) : (
               <span>ข้อมูล</span>
             )}
-          </Button>
-          <Link
-            href="/klines/lab"
-            className={NAV_LINK}
-            aria-label="ห้องทดสอบ"
-            title={labRunning ? "ห้องทดสอบ · กำลังรัน" : "ห้องทดสอบ · รันหลายเหรียญ / หลาย timeframe / หลายกลยุทธ์"}
-          >
-            {labRunning ? <CircleNotch size={14} className="animate-spin" /> : <Flask size={14} />}
-            <span className="hidden lg:inline">ห้องทดสอบ</span>
-          </Link>
-          <Link
-            href="/saved"
-            className={NAV_LINK}
-            aria-label="กลยุทธ์ที่บันทึกไว้"
-            title="กลยุทธ์ที่บันทึกไว้ · ตั้งค่าหน้าแรก"
-          >
-            <BookmarkSimple size={14} />
-            <span className="hidden md:inline">ที่บันทึกไว้</span>
-          </Link>
-          <Link
-            href="/alerts"
-            className={NAV_LINK}
-            aria-label="แจ้งเตือนสัญญาณ"
-            title="แจ้งเตือนสัญญาณ · server เฝ้ากลยุทธ์แล้วแจ้งเข้าเครื่อง / Telegram"
-          >
-            <BellRinging size={14} />
-            <span className="hidden xl:inline">แจ้งเตือน</span>
-          </Link>
-          <Link
-            href="/trading/Binance"
-            className={NAV_LINK}
-            aria-label="Binance Trading"
-            title="Binance Trading"
-          >
-            {/* Phones: icon only so symbol + actions fit on one row */}
-            <Robot size={14} className="min-[440px]:hidden" />
-            <span className="hidden px-2 min-[440px]:inline sm:px-0">Binance Trading</span>
-          </Link>
-          <ThemeToggle />
+          </button>
+          <ThemeToggle className="lg:hidden" />
         </div>
       </div>
-
     </header>
   );
 }
