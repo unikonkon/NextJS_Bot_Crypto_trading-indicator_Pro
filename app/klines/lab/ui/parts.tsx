@@ -1,5 +1,6 @@
 "use client";
 
+import { createContext, useContext } from "react";
 import { CaretDown } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
 import { getIndicator } from "@/lib/engine/registry";
@@ -15,6 +16,19 @@ export function fmtDur(sec: number): string {
 }
 
 export const nameOf = (id: string) => getIndicator(id)?.name ?? id;
+
+/** Words of the result views that depend on the market — the Forex lab says "คู่เงิน" and writes EUR/USD */
+export interface LabWords {
+  /** What one traded thing is called: "เหรียญ" */
+  unit: string;
+  /** How a dataset's symbol is shown: BTCUSDT → BTC */
+  symbol: (symbol: string) => string;
+}
+const CRYPTO_WORDS: LabWords = { unit: "เหรียญ", symbol: (s) => s.replace(/USDT$/, "") };
+const WordsContext = createContext<LabWords>(CRYPTO_WORDS);
+/** Wrap the result views to change those words (without it they are the crypto lab's) */
+export const LabWordsProvider = WordsContext.Provider;
+export const useLabWords = () => useContext(WordsContext);
 
 /** "cci@3d" → "CCI Reversal 3D" */
 export function filterLabel(f: string): string {
@@ -65,12 +79,13 @@ export function Heat({ rows, cols, cell, picked, onPick }: {
   picked?: string | null;
   onPick?: (row: string, col: string) => void;
 }) {
+  const w = useLabWords();
   return (
     <div className="overflow-x-auto">
       <table className="w-full border-separate border-spacing-px text-[11px] tabular-nums">
         <thead>
           <tr>
-            <th className="sticky left-0 z-[1] bg-card px-1.5 text-left text-[10px] font-medium text-muted-foreground">เหรียญ \ TF</th>
+            <th className="sticky left-0 z-[1] bg-card px-1.5 text-left text-[10px] font-medium text-muted-foreground">{w.unit} \ TF</th>
             {cols.map((c) => <th key={c} className="min-w-[68px] px-1 pb-1 text-center text-[10px] font-medium text-muted-foreground">{c || "—"}</th>)}
           </tr>
         </thead>

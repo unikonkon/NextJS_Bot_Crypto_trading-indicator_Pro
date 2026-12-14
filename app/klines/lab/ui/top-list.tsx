@@ -9,11 +9,10 @@ import { INTERVAL_MINUTES, type Interval } from "@/lib/types/kline";
 import { fmtPct, toneClass } from "../../lib/format";
 import { Sparkline } from "../../ui/equity-chart";
 import { SourceBadge } from "../../ui/indicator-picker";
-import { baseOf } from "../lib/plan";
 import { baseKey, rowKey, type LabSummary } from "../lib/results";
 import { refOf, type RowRef } from "../lib/setup";
 import { isBase, type LabDatasetState, type LabRow } from "../lib/store";
-import { filterLabel, nameOf } from "./parts";
+import { filterLabel, nameOf, useLabWords } from "./parts";
 
 /** One line of the ranking: a strategy on one coin + timeframe, or its average over the coins of a timeframe */
 interface Entry {
@@ -65,7 +64,7 @@ const PAGE = 20;
 const SECTION = 10;
 
 const tfOf = (d: LabDatasetState) => d.interval || "—";
-const coinOf = (d: LabDatasetState) => (d.symbol ? baseOf(d.symbol) : d.key.replace(/\.csv$/, ""));
+const coinOf = (d: LabDatasetState, show: (symbol: string) => string) => (d.symbol ? show(d.symbol) : d.key.replace(/\.csv$/, ""));
 const minutes = (tf: string) => INTERVAL_MINUTES[tf as Interval] ?? Number.MAX_SAFE_INTEGER;
 const pfText = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : "∞");
 
@@ -138,6 +137,7 @@ function Line({ e, rank, showTf, showCoin, showSetup, showFilter, tuned, labelOf
   showSetup: boolean; showFilter: boolean; tuned: boolean; labelOf: SetupLabel; act: RowActions;
 }) {
   const def = getIndicator(e.s);
+  const w = useLabWords();
   const r = e.row;
   const plain = !e.f && !e.p && !e.x;
   const delta = !plain && e.base !== null ? e.ret - e.base : null;
@@ -164,7 +164,7 @@ function Line({ e, rank, showTf, showCoin, showSetup, showFilter, tuned, labelOf
         )}
         <span className="flex flex-wrap gap-x-2 text-[10px] tabular-nums text-muted-foreground">
           {!r && (
-            <span>เฉลี่ย {e.n} เหรียญ · กำไร <b className={e.profitable === e.n ? "text-up" : e.profitable === 0 ? "text-down" : "text-foreground"}>{e.profitable}/{e.n}</b></span>
+            <span>เฉลี่ย {e.n} {w.unit} · กำไร <b className={e.profitable === e.n ? "text-up" : e.profitable === 0 ? "text-down" : "text-foreground"}>{e.profitable}/{e.n}</b></span>
           )}
           {!r && e.worst && e.n > 1 && <span>แย่สุด <span className={toneClass(e.worst.ret)}>{fmtPct(e.worst.ret, 0)}</span> {e.worst.coin}</span>}
           <span>ชนะ {e.win.toFixed(0)}%</span>
@@ -213,9 +213,11 @@ export function TopList({ sum, act, labelOf }: { sum: LabSummary; act: RowAction
   const [sort, setSort] = useState<SortKey>(sum.parts ? "train" : "return");
   const [limit, setLimit] = useState(PAGE);
   const [more, setMore] = useState<Record<string, number>>({});
+  const w = useLabWords();
+  const show = w.symbol;
 
   const tfs = useMemo(() => [...new Set(sum.done.map(tfOf))].sort((a, b) => minutes(a) - minutes(b)), [sum.done]);
-  const multiCoin = useMemo(() => new Set(sum.done.map(coinOf)).size > 1, [sum.done]);
+  const multiCoin = useMemo(() => new Set(sum.done.map((d) => coinOf(d, show))).size > 1, [sum.done, show]);
   const multiTf = tfs.length > 1;
   const hasFilters = sum.filters.length > 0;
   const tuned = sum.tune.length > 0 || sum.stops.length > 0;
@@ -233,7 +235,7 @@ export function TopList({ sum, act, labelOf }: { sum: LabSummary; act: RowAction
           out.push({
             id: rowKey(r.s, d.key, r.f, r.p, r.x), s: r.s, f: r.f, p: r.p ?? 0, x: r.x ?? 0, tf: tfOf(d),
             ret: r.ret, train: r.a?.ret ?? null, test: r.b?.ret ?? null, trades: r.n, win: r.win, pf: r.pf, dd: r.dd, sharpe: r.sharpe,
-            ref: refOf(r, d.key), labelKey: d.key, coin: coinOf(d), row: r, base: isBase(r) ? null : sum.byKey.get(baseKey(r.s, d.key))?.ret ?? null,
+            ref: refOf(r, d.key), labelKey: d.key, coin: coinOf(d, show), row: r, base: isBase(r) ? null : sum.byKey.get(baseKey(r.s, d.key))?.ret ?? null,
             n: 1, profitable: r.ret > 0 ? 1 : 0, worst: null,
           });
         }
@@ -257,13 +259,13 @@ export function TopList({ sum, act, labelOf }: { sum: LabSummary; act: RowAction
             trades: Math.round(avg((r) => r.n)), win: avg((r) => r.win),
             pf: finite.length ? finite.reduce((a, x) => a + x.r.pf, 0) / finite.length : Infinity, dd: avg((r) => r.dd), sharpe: avg((r) => r.sharpe),
             ref: null, labelKey: got[0].d.key, coin: "", row: null, base: null,
-            n: got.length, profitable: got.filter((x) => x.r.ret > 0).length, worst: { coin: coinOf(worst.d), ret: worst.r.ret },
+            n: got.length, profitable: got.filter((x) => x.r.ret > 0).length, worst: { coin: coinOf(worst.d, show), ret: worst.r.ret },
           });
         }
       }
     }
     return out.sort((a, b) => sortValue(b, sort) - sortValue(a, sort) || b.ret - a.ret);
-  }, [sum, tfs, mode, pairs, sort]);
+  }, [sum, tfs, mode, pairs, sort, show]);
 
   const byTf = useMemo(() => tfs.map((tf) => ({ tf, list: entries.filter((e) => e.tf === tf) })), [tfs, entries]);
   const reset = () => { setLimit(PAGE); setMore({}); };
@@ -278,8 +280,8 @@ export function TopList({ sum, act, labelOf }: { sum: LabSummary; act: RowAction
                 options={[{ value: "all", label: `รวมทุก timeframe (${tfs.length})` }, { value: "split", label: "แยกตาม timeframe" }]} />
             )}
             {multiCoin && (
-              <Segmented<CoinMode> size="sm" aria-label="เหรียญ" value={coinMode} onChange={(v) => { setCoinMode(v); reset(); }}
-                options={[{ value: "each", label: "แยกแต่ละเหรียญ" }, { value: "avg", label: "เฉลี่ยทุกเหรียญ" }]} />
+              <Segmented<CoinMode> size="sm" aria-label={w.unit} value={coinMode} onChange={(v) => { setCoinMode(v); reset(); }}
+                options={[{ value: "each", label: `แยกแต่ละ${w.unit}` }, { value: "avg", label: `เฉลี่ยทุก${w.unit}` }]} />
             )}
             {hasSetups && mode === "each" && (
               <Segmented<SetupMode> size="sm" aria-label="การตั้งค่าที่แสดง" value={setup} onChange={(v) => { setSetup(v); reset(); }}
@@ -290,7 +292,7 @@ export function TopList({ sum, act, labelOf }: { sum: LabSummary; act: RowAction
         <div className="flex flex-wrap items-center gap-2">
           <p className="min-w-0 flex-1 basis-56 text-[10px] leading-snug text-muted-foreground">
             {mode === "avg"
-              ? "1 แถว = กลยุทธ์ 1 ตัวใน timeframe นั้น เฉลี่ยทุกเหรียญที่ทดสอบ"
+              ? `1 แถว = กลยุทธ์ 1 ตัวใน timeframe นั้น เฉลี่ยทุก${w.unit}ที่ทดสอบ`
               : pairs
                 ? tuned ? "1 แถว = กลยุทธ์กับการตั้งค่า 1 แบบ (ชุดค่า · SL/TP · ตัวกรอง) บนชุดข้อมูลเดียว" : "1 แถว = กลยุทธ์ + ตัวกรอง 1 คู่ (รวมแบบไม่กรอง) บนชุดข้อมูลเดียว"
                 : `1 แถว = กลยุทธ์ 1 ตัวบนชุดข้อมูลเดียว${tuned ? " ด้วยการตั้งค่าที่ดีที่สุดในช่วงหาค่า" : hasFilters ? " ด้วยการตั้งค่าที่กำไรสูงสุด (กรองหรือไม่กรอง)" : ""}`}

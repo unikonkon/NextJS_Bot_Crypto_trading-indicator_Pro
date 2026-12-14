@@ -24,7 +24,11 @@ import { LAB_TFS, sendToLab } from "@/app/klines/lab/lib/plan";
 import { BacktestView } from "@/app/klines/ui/backtest-view";
 import { Sparkline } from "@/app/klines/ui/equity-chart";
 import { SourceBadge } from "@/app/klines/ui/indicator-picker";
-import { byIndicator, coinOf, dataLabel, DIRECTION, filterOf, indicatorName, paramRows, savedView, stopLabel, tunedText } from "../ui/common";
+import { fxLoadBacktest } from "@/app/forex/lib/backtest-load";
+import { openOnForex } from "@/app/forex/lib/open";
+import { sendToFxLab } from "@/app/forex/lab/lib/plan";
+import { fxPair } from "@/lib/forex/pairs";
+import { byIndicator, coinOf, dataLabel, DIRECTION, filterOf, indicatorName, isForex, paramRows, savedView, stopLabel, tunedText } from "../ui/common";
 
 type Sort = "return" | "beat" | "dd" | "win" | "pf" | "new";
 
@@ -74,6 +78,7 @@ function Detail({ item, isDefault, onView, onOpen, onLab, onDefault, onRemove, o
 }) {
   const [confirm, setConfirm] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
+  const forex = isForex(item);
   const def = getIndicator(item.indicatorId);
   const r = item.result;
   const cfg = item.config;
@@ -96,17 +101,22 @@ function Detail({ item, isDefault, onView, onOpen, onLab, onDefault, onRemove, o
         <Button size="lg" onClick={onView} disabled={!def} title="รันใหม่จากค่าที่บันทึกไว้บนข้อมูลช่วงเดิม แล้วแสดงกราฟ จุดเข้า-ออก และประวัติการเทรด">
           <ChartLine size={14} /> ดูกราฟ + สรุป
         </Button>
-        <Button variant="outline" size="lg" onClick={onOpen} disabled={!def} title="เปิดบนหน้ากราฟพร้อมค่าที่บันทึกไว้ — ปรับค่าแล้วบันทึกทับรายการนี้ได้">
-          <ChartLineUp size={14} /> เปิดที่หน้ากราฟ · แก้ไขค่า
+        <Button variant="outline" size="lg" onClick={onOpen} disabled={!def}
+          title={forex ? "เปิดบนหน้ากราฟ Forex พร้อมค่าที่บันทึกไว้ — ปรับค่า หรือให้ server เฝ้าและแจ้งเตือนได้ที่นั่น" : "เปิดบนหน้ากราฟพร้อมค่าที่บันทึกไว้ — ปรับค่าแล้วบันทึกทับรายการนี้ได้"}>
+          <ChartLineUp size={14} /> {forex ? "เปิดที่กราฟ Forex · แก้ไขค่า" : "เปิดที่หน้ากราฟ · แก้ไขค่า"}
         </Button>
-        <Button variant="outline" size="lg" onClick={onLab} disabled={!def} title="นำกลยุทธ์นี้พร้อมค่าที่บันทึกไว้ ไปทดสอบกับหลายเหรียญ / หลาย timeframe">
-          <Flask size={14} /> ทดสอบหลายเหรียญ
+        <Button variant="outline" size="lg" onClick={onLab} disabled={!def}
+          title={forex ? "นำกลยุทธ์นี้พร้อมค่าที่บันทึกไว้ ไปทดสอบกับหลายคู่เงิน / หลาย timeframe ในห้องทดสอบ Forex" : "นำกลยุทธ์นี้พร้อมค่าที่บันทึกไว้ ไปทดสอบกับหลายเหรียญ / หลาย timeframe"}>
+          <Flask size={14} /> {forex ? "ทดสอบหลายคู่เงิน" : "ทดสอบหลายเหรียญ"}
         </Button>
-        <Button variant="outline" size="lg" onClick={onDefault} disabled={!def && !isDefault} aria-pressed={isDefault}
-          className={cn(isDefault && "border-primary text-primary dark:border-primary")}
-          title={isDefault ? "ยกเลิกการแสดงเป็นอันแรกเมื่อเปิดหน้ากราฟ" : "แสดงกลยุทธ์นี้เป็นอันแรกเมื่อเปิดหน้ากราฟ"}>
-          <House size={14} weight={isDefault ? "fill" : "regular"} /> {isDefault ? "เป็นหน้าแรกอยู่" : "ตั้งเป็นหน้าแรก"}
-        </Button>
+        {/* The startup strategy is the crypto chart page's — a forex result cannot be it */}
+        {!forex && (
+          <Button variant="outline" size="lg" onClick={onDefault} disabled={!def && !isDefault} aria-pressed={isDefault}
+            className={cn(isDefault && "border-primary text-primary dark:border-primary")}
+            title={isDefault ? "ยกเลิกการแสดงเป็นอันแรกเมื่อเปิดหน้ากราฟ" : "แสดงกลยุทธ์นี้เป็นอันแรกเมื่อเปิดหน้ากราฟ"}>
+            <House size={14} weight={isDefault ? "fill" : "regular"} /> {isDefault ? "เป็นหน้าแรกอยู่" : "ตั้งเป็นหน้าแรก"}
+          </Button>
+        )}
         <span className="ml-auto flex items-center gap-1.5">
           {confirm ? (
             <>
@@ -131,7 +141,7 @@ function Detail({ item, isDefault, onView, onOpen, onLab, onDefault, onRemove, o
             {item.name} <PencilSimple size={11} className="text-muted-foreground" />
           </button>
         )}
-        <span className="tabular-nums">· บันทึกเมื่อ {fmtDate(item.savedAt, true)} จาก{item.source === "lab" ? "ห้องทดสอบ" : "หน้ากราฟ"}</span>
+        <span className="tabular-nums">· บันทึกเมื่อ {fmtDate(item.savedAt, true)} จาก{item.source === "lab" ? "ห้องทดสอบ" : "หน้ากราฟ"}{forex && " Forex"}</span>
         <span className="tabular-nums">· ทดสอบ {fmtDate(r.from, true)} → {fmtDate(r.to, true)} · {r.bars.toLocaleString()} แท่ง · ราคา {fmtPrice(r.firstPrice)} → {fmtPrice(r.lastPrice)}</span>
       </div>
 
@@ -157,7 +167,7 @@ function Detail({ item, isDefault, onView, onOpen, onLab, onDefault, onRemove, o
             </>
           )}
           <Row label="ราคาเข้า-ออก" value={r.fill === "close" ? "ปิดแท่งสัญญาณ" : "เปิดแท่งถัดไป"} />
-          <Row label="ค่าธรรมเนียม / Slippage" value={`${cfg.feesPct}% / ${cfg.slippagePct}%`} />
+          <Row label={forex ? "ต้นทุน (spread คิดเป็น % ต่อข้าง)" : "ค่าธรรมเนียม / Slippage"} value={forex ? `${+cfg.feesPct.toFixed(5)}%` : `${cfg.feesPct}% / ${cfg.slippagePct}%`} />
         </dl>
         <dl>
           <p className="mb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">สถิติเพิ่มเติม</p>
@@ -208,6 +218,12 @@ export default function SavedResultsPage() {
   /** Ids of the best result of each indicator */
   const bestIds = useMemo(() => new Set(groups.map((g) => g.best.id)), [groups]);
   const coins = useMemo(() => [...new Set((list ?? []).map((s) => s.symbol))].sort(), [list]);
+  const hasForex = useMemo(() => (list ?? []).some(isForex), [list]);
+  /** A symbol of the coin filter as its rows show it */
+  const coinLabel = (symbol: string) => {
+    const item = list?.find((s) => s.symbol === symbol);
+    return item ? coinOf(item) : symbol;
+  };
   const tfs = useMemo(() => [...new Set((list ?? []).map((s) => s.interval as string))].sort((a, b) => minutes(a) - minutes(b)), [list]);
   // A filter whose value no longer exists (its last result was deleted) falls back to "all"
   const indNow = groups.some((g) => g.id === ind) ? ind : "";
@@ -224,12 +240,33 @@ export default function SavedResultsPage() {
 
   const act = (work: Promise<unknown>) => work.then(reload).catch((err) => setError(err instanceof Error ? err.message : String(err)));
   const openOnChart = (item: SavedStrategy) => {
+    if (isForex(item)) {
+      const d = item.data;
+      const ok = openOnForex({
+        pair: item.symbol, tf: item.interval, indicatorId: item.indicatorId, params: item.params, config: item.config,
+        range: d.kind === "range" ? { start: d.start, end: d.toNow ? null : d.end } : undefined,
+      });
+      if (ok) router.push("/forex");
+      else setError("เปิดผลนี้ที่กราฟ Forex ไม่ได้ — คู่เงินหรือ timeframe ไม่รองรับแล้ว");
+      return;
+    }
     requestOpen(item.id);
     router.push("/klines");
   };
   /** The lab opens with this indicator, its saved settings (and its trend filter) on its coin + timeframe — add more there */
   const toLab = (item: SavedStrategy) => {
     const f = item.config.htf;
+    if (isForex(item)) {
+      // The Forex lab takes the spread of each pair from the Forex chart page, not the fee saved with this result
+      sendToFxLab((cur) => ({
+        pick: "custom", ids: [item.indicatorId], coins: [item.symbol], tfs: [item.interval],
+        override: { name: item.name, params: { ...(f?.enabled ? f.params : {}), [item.indicatorId]: item.params }, config: item.config },
+        ...(f?.enabled ? { filterOn: true, filters: [f.indicator], htfTfs: [f.interval] } : { filterOn: false }),
+        period: cur.period,
+      }));
+      router.push("/forex/lab");
+      return;
+    }
     sendToLab((cur) => ({
       source: "binance", pick: "custom", ids: [item.indicatorId], coins: [item.symbol],
       tfs: LAB_TFS.includes(item.interval) ? [item.interval] : cur.tfs,
@@ -264,6 +301,7 @@ export default function SavedResultsPage() {
         <span className="flex items-center gap-1.5">
           {def && <SourceBadge source={sourceOf(def)} />}
           <span className="truncate text-[11px] font-semibold">{name}</span>
+          {isForex(item) && <span className="shrink-0 rounded-sm border px-1 text-[9px] font-medium text-muted-foreground">Forex</span>}
           {bestIds.has(item.id) && <Star size={11} weight="fill" className="shrink-0 text-warn" aria-label="ผลดีที่สุดของ indicator นี้" />}
           {item.id === defaultId && <span className="shrink-0 rounded-sm bg-primary px-1 text-[9px] font-semibold text-primary-foreground">หน้าแรก</span>}
         </span>
@@ -316,8 +354,8 @@ export default function SavedResultsPage() {
                 {groups.map((g) => <option key={g.id} value={g.id}>{g.name} ({g.items.length})</option>)}
               </select>
               <select value={coinNow} onChange={(e) => setCoin(e.target.value)} aria-label="เหรียญ" className={cn(selectClass, "basis-28")}>
-                <option value="">ทุกเหรียญ</option>
-                {coins.map((c) => <option key={c} value={c}>{c.replace(/USDT$/, "")}</option>)}
+                <option value="">{hasForex ? "ทุกเหรียญ / คู่เงิน" : "ทุกเหรียญ"}</option>
+                {coins.map((c) => <option key={c} value={c}>{coinLabel(c)}</option>)}
               </select>
               <select value={tfNow} onChange={(e) => setTf(e.target.value)} aria-label="Timeframe" className={cn(selectClass, "basis-24")}>
                 <option value="">ทุก TF</option>
@@ -345,7 +383,7 @@ export default function SavedResultsPage() {
                     <tr>
                       <th className="w-8 px-2 py-1.5 text-center font-medium">#</th>
                       <th className="px-2 py-1.5 text-left font-medium">Indicator · ค่าที่ปรับ</th>
-                      <th className="px-2 py-1.5 text-left font-medium">เหรียญ</th>
+                      <th className="px-2 py-1.5 text-left font-medium">{hasForex ? "เหรียญ / คู่เงิน" : "เหรียญ"}</th>
                       <th className="px-2 py-1.5 text-left font-medium">TF</th>
                       <th className="px-2 py-1.5 text-left font-medium">ข้อมูล</th>
                       <th className="px-2 py-1.5 text-left font-medium">ตัวกรอง</th>
@@ -444,9 +482,12 @@ export default function SavedResultsPage() {
           <BacktestView
             key={setupId(viewSetup)}
             setup={viewSetup}
+            // A forex result is run again on the forex candles kept on this device (nothing is fetched)
+            load={isForex(viewing) ? fxLoadBacktest : undefined}
+            priceDigits={isForex(viewing) ? fxPair(viewing.symbol)?.digits : undefined}
             actions={() => (
-              <Button variant="outline" size="lg" onClick={() => openOnChart(viewing)} title="เปิดที่หน้ากราฟเพื่อปรับค่า แล้วบันทึกทับรายการนี้ได้">
-                <ChartLineUp size={14} /> เปิดที่หน้ากราฟ · แก้ไขค่า
+              <Button variant="outline" size="lg" onClick={() => openOnChart(viewing)} title={isForex(viewing) ? "เปิดที่กราฟ Forex เพื่อปรับค่า" : "เปิดที่หน้ากราฟเพื่อปรับค่า แล้วบันทึกทับรายการนี้ได้"}>
+                <ChartLineUp size={14} /> {isForex(viewing) ? "เปิดที่กราฟ Forex · แก้ไขค่า" : "เปิดที่หน้ากราฟ · แก้ไขค่า"}
               </Button>
             )}
           />

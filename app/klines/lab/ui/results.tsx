@@ -6,10 +6,10 @@ import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 import { INTERVAL_MINUTES, type Interval } from "@/lib/types/kline";
 import { fmtDate, fmtPct, toneClass } from "../../lib/format";
-import { baseOf, datasetLabel } from "../lib/plan";
+import { datasetLabel } from "../lib/plan";
 import { baseKey, rowKey, sortStrategies, STRATEGY_SORTS, type LabSummary, type StrategySort } from "../lib/results";
 import type { LabDatasetState, LabRow, LabRun } from "../lib/store";
-import { filterLabel, Heat, nameOf, type HeatCell } from "./parts";
+import { filterLabel, Heat, nameOf, useLabWords, type HeatCell } from "./parts";
 import { refOf, setupText, type RowRef } from "../lib/setup";
 import { PartsNote, SetupChips, TopList, type RowActions, type SetupLabel } from "./top-list";
 import { TuneView } from "./tune-view";
@@ -40,6 +40,8 @@ export function ResultsView({ run, sum, act, onSaveMany }: {
   onSaveMany: (refs: RowRef[]) => void;
 }) {
   const onOpen = act.onOpen;
+  const w = useLabWords();
+  const show = w.symbol;
   const single = run.datasets.length === 1;
   // One dataset → a plain ranking; one strategy on many datasets → the coin × timeframe grid says the most
   const [view, setView] = useState<View>(single ? "top" : run.strategies.length === 1 ? "matrix" : "strategies");
@@ -54,7 +56,7 @@ export function ResultsView({ run, sum, act, onSaveMany }: {
   const grid = useMemo(() => {
     const seen = new Set<string>();
     const clash = run.datasets.some((d) => { const k = `${d.symbol}|${d.interval}`; const dup = seen.has(k); seen.add(k); return dup || !d.symbol; });
-    const rowOf = (d: LabDatasetState) => (clash ? fileName(d) : baseOf(d.symbol));
+    const rowOf = (d: LabDatasetState) => (clash ? fileName(d) : show(d.symbol));
     const colOf = (d: LabDatasetState) => (clash ? "" : d.interval);
     const minutes = (c: string) => INTERVAL_MINUTES[c as Interval] ?? 0;
     return {
@@ -62,8 +64,8 @@ export function ResultsView({ run, sum, act, onSaveMany }: {
       cols: [...new Set(run.datasets.map(colOf))].sort((a, b) => minutes(a) - minutes(b)),
       at: new Map(run.datasets.map((d) => [`${rowOf(d)}|${colOf(d)}`, d])),
     };
-  }, [run.datasets]);
-  const labels = useMemo(() => new Map(run.datasets.map((d) => [d.key, datasetLabel(d)])), [run.datasets]);
+  }, [run.datasets, show]);
+  const labels = useMemo(() => new Map(run.datasets.map((d) => [d.key, d.symbol ? `${show(d.symbol)} ${d.interval}`.trim() : datasetLabel(d)])), [run.datasets, show]);
   const label = (key: string) => labels.get(key) ?? key;
 
   const strategies = useMemo(() => sortStrategies(sum.perStrategy, sort), [sum.perStrategy, sort]);
@@ -137,7 +139,7 @@ export function ResultsView({ run, sum, act, onSaveMany }: {
           ...(single ? [] : [{ value: "strategies" as const, label: "กลยุทธ์" }]),
           { value: "top", label: "อันดับ" },
           // Five tabs on a phone: the long label without its spaces
-          ...(single ? [] : [{ value: "matrix" as const, label: hasFilters && tuned ? "เหรียญ×TF" : "เหรียญ × TF" }]),
+          ...(single ? [] : [{ value: "matrix" as const, label: hasFilters && tuned ? `${w.unit}×TF` : `${w.unit} × TF` }]),
           ...(hasFilters ? [{ value: "filters" as const, label: "ตัวกรอง" }] : []),
           ...(tuned ? [{ value: "tune" as const, label: "ค่าที่ลอง" }] : []),
         ]} />
@@ -147,7 +149,7 @@ export function ResultsView({ run, sum, act, onSaveMany }: {
         <section className="border bg-card">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
             <p className="min-w-0 flex-1 text-[10px] leading-snug text-muted-foreground">
-              ค่าเฉลี่ยของทุกชุดข้อมูล{tuned ? " · แต่ละกลยุทธ์แสดงการตั้งค่าที่ดีที่สุดในช่วงหาค่า" : hasFilters && " · แต่ละกลยุทธ์แสดงการตั้งค่าที่ดีที่สุด (กรองหรือไม่กรอง)"} · แตะแถวเพื่อดูรายเหรียญ / TF
+              ค่าเฉลี่ยของทุกชุดข้อมูล{tuned ? " · แต่ละกลยุทธ์แสดงการตั้งค่าที่ดีที่สุดในช่วงหาค่า" : hasFilters && " · แต่ละกลยุทธ์แสดงการตั้งค่าที่ดีที่สุด (กรองหรือไม่กรอง)"} · แตะแถวเพื่อดูราย{w.unit} / TF
             </p>
             <select value={sort} onChange={(e) => setSort(e.target.value as StrategySort)} aria-label="เรียงตาม"
               className="h-8 border bg-background px-2 text-[11px] outline-none focus:border-ring">
@@ -187,13 +189,13 @@ export function ResultsView({ run, sum, act, onSaveMany }: {
                         cell={(r, c) => cellOf(r, c, (d) => { const row = rowAt(d); return row ? { ret: row.ret, note: `${row.n} ไม้${!changed || row.f || row.p || row.x ? "" : tuned ? " · ค่าที่ตั้งไว้" : " · ไม่กรอง"}` } : null; })}
                         onPick={(r, c) => { const d = grid.at.get(`${r}|${c}`); const row = d && rowAt(d); if (d && row) onOpen(refOf(row, d.key)); }} />
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                        <p className="flex min-w-0 flex-1 basis-48 items-center gap-1 text-[10px] text-muted-foreground"><ChartLine size={12} className="shrink-0" /> แตะช่องเพื่อดูกราฟ + สรุปของเหรียญ / timeframe นั้น</p>
+                        <p className="flex min-w-0 flex-1 basis-48 items-center gap-1 text-[10px] text-muted-foreground"><ChartLine size={12} className="shrink-0" /> แตะช่องเพื่อดูกราฟ + สรุปของ{w.unit} / timeframe นั้น</p>
                         {(() => {
                           const refs = sum.done.flatMap((d) => { const row = rowAt(d); return row ? [refOf(row, d.key)] : []; });
                           const saved = refs.filter((x) => act.isSaved(x)).length;
                           return (
                             <button type="button" disabled={act.busy || refs.length === 0} onClick={() => onSaveMany(refs)}
-                              title="บันทึกผลของ indicator นี้ทุกเหรียญ / timeframe ของรอบนี้ ไปที่ “ที่บันทึกไว้”"
+                              title={`บันทึกผลของ indicator นี้ทุก${w.unit} / timeframe ของรอบนี้ ไปที่ “ที่บันทึกไว้”`}
                               className="inline-flex h-8 shrink-0 items-center gap-1.5 border px-2.5 text-[11px] font-medium text-muted-foreground hover:border-primary hover:text-foreground disabled:opacity-40">
                               <BookmarkSimple size={13} weight={saved === refs.length && refs.length > 0 ? "fill" : "regular"} className={saved > 0 ? "text-primary" : undefined} />
                               บันทึกทุกผลของ {nameOf(s.s)} ({refs.length} ชุด{saved > 0 ? ` · บันทึกแล้ว ${saved}` : ""})
@@ -221,7 +223,7 @@ export function ResultsView({ run, sum, act, onSaveMany }: {
 
       {activeView === "matrix" && (
         <section className="space-y-3 border bg-card p-3">
-          {oneStrategy && <p className="text-[11px] font-medium">{nameOf(run.strategies[0])} <span className="font-normal text-muted-foreground">· แตะช่องเพื่อดูกราฟ + สรุปของเหรียญ / timeframe นั้น</span></p>}
+          {oneStrategy && <p className="text-[11px] font-medium">{nameOf(run.strategies[0])} <span className="font-normal text-muted-foreground">· แตะช่องเพื่อดูกราฟ + สรุปของ{w.unit} / timeframe นั้น</span></p>}
           <label className={cn("flex items-center gap-2 text-[11px]", oneStrategy && "hidden")}>
             <span className="shrink-0 text-muted-foreground">แสดง</span>
             <select value={matrixOf} onChange={(e) => setMatrixOf(e.target.value)} className="h-8 min-w-0 flex-1 border bg-background px-2 text-[11px] outline-none focus:border-ring">
@@ -245,7 +247,7 @@ export function ResultsView({ run, sum, act, onSaveMany }: {
           {cellData && cellRows ? (
             <div className="border">
               <p className="border-b bg-muted/40 px-3 py-1.5 text-[11px] font-semibold">
-                อันดับใน {datasetLabel(cellData)}
+                อันดับใน {label(cellData.key)}
                 {cellData.loaded && <span className="ml-2 font-normal tabular-nums text-muted-foreground">{cellData.loaded.bars.toLocaleString()} แท่ง</span>}
               </p>
               <ul className="divide-y">
@@ -263,7 +265,7 @@ export function ResultsView({ run, sum, act, onSaveMany }: {
               </ul>
             </div>
           ) : !oneStrategy && (
-            <p className="text-[10px] text-muted-foreground">แตะช่องเพื่อดูอันดับกลยุทธ์ของเหรียญ + timeframe นั้น</p>
+            <p className="text-[10px] text-muted-foreground">แตะช่องเพื่อดูอันดับกลยุทธ์ของ{w.unit} + timeframe นั้น</p>
           )}
         </section>
       )}

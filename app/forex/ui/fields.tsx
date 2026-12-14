@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { BellRinging, ChartLineUp, CircleNotch, LockKey, Minus, Plus, XCircle } from "@phosphor-icons/react";
+import { BellRinging, ChartLineUp, CircleNotch, Flask, LockKey, Minus, Plus, XCircle } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -134,9 +134,9 @@ export function MarketClosed({ className }: { className?: string }) {
   return open ? null : <span className={className}>· ตลาดปิด</span>;
 }
 
-/** The two Forex pages */
-export function FxNav({ current, alerts }: { current: "chart" | "alerts"; /** Strategies the server follows (shown as a count) */ alerts?: number }) {
-  const item = (id: "chart" | "alerts", href: string, label: ReactNode) => (
+/** The Forex pages */
+export function FxNav({ current, alerts }: { current: "chart" | "lab" | "alerts"; /** Strategies the server follows (shown as a count) */ alerts?: number }) {
+  const item = (id: "chart" | "lab" | "alerts", href: string, label: ReactNode) => (
     <Link href={href} aria-current={current === id ? "page" : undefined}
       className={cn("flex h-8 items-center gap-1.5 rounded-full px-3 text-xs transition-colors", current === id ? "bg-primary font-semibold text-primary-foreground" : "font-medium text-muted-foreground hover:text-foreground")}>
       {label}
@@ -144,7 +144,8 @@ export function FxNav({ current, alerts }: { current: "chart" | "alerts"; /** St
   );
   return (
     <nav aria-label="หน้า Forex" className="flex shrink-0 items-center gap-0.5 rounded-full border bg-muted p-1">
-      {item("chart", "/forex", <><ChartLineUp size={14} /> <span className="max-sm:sr-only">กราฟ / ทดสอบ</span></>)}
+      {item("chart", "/forex", <><ChartLineUp size={14} /> <span className="max-sm:sr-only">กราฟ</span></>)}
+      {item("lab", "/forex/lab", <><Flask size={14} /> <span className="max-sm:sr-only">ห้องทดสอบ</span></>)}
       {item("alerts", "/forex/alerts", <><BellRinging size={14} /> <span className="max-sm:sr-only">แจ้งเตือน</span>{!!alerts && <span className="tabular-nums">{alerts}</span>}</>)}
     </nav>
   );

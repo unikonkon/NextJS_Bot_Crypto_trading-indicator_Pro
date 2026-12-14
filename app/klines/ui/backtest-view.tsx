@@ -48,10 +48,14 @@ function SideTile({ long, s }: { long: boolean; s: SideStats }) {
  * the headline numbers, the price chart with every entry / exit, the equity curve and the trade list.
  * It loads the bars and runs the test itself. Give it a `key` (e.g. `setupId(setup)`) so a new setup starts clean.
  */
-export function BacktestView({ setup, actions }: {
+export function BacktestView({ setup, actions, load = loadBacktest, priceDigits }: {
   setup: BacktestSetup;
   /** Buttons for this result (save, open on the chart page…) — `loaded` is null until the test has run */
   actions?: (loaded: LoadedBacktest | null) => React.ReactNode;
+  /** Where the bars come from and how the test is run — the crypto loader unless another market gives its own (a stable function) */
+  load?: typeof loadBacktest;
+  /** Decimals of the price scale and legend (left out = the chart's own formatting) */
+  priceDigits?: number;
 }) {
   const [state, setState] = useState<State>({ status: "loading", stage: null });
   const [showTrades, setShowTrades] = useState(true);
@@ -60,14 +64,14 @@ export function BacktestView({ setup, actions }: {
 
   useEffect(() => {
     const ctrl = new AbortController();
-    loadBacktest(setup, ctrl.signal, (stage) => { if (!ctrl.signal.aborted) setState({ status: "loading", stage }); })
+    load(setup, ctrl.signal, (stage) => { if (!ctrl.signal.aborted) setState({ status: "loading", stage }); })
       .then((data) => { if (!ctrl.signal.aborted) setState({ status: "done", data }); })
       .catch((err) => {
         if (ctrl.signal.aborted || err instanceof AbortedError) return;
         setState({ status: "error", message: err instanceof Error ? err.message : String(err) });
       });
     return () => ctrl.abort();
-  }, [setup]);
+  }, [setup, load]);
 
   const data = state.status === "done" ? state.data : null;
   const def = getIndicator(setup.indicatorId);
@@ -190,7 +194,7 @@ export function BacktestView({ setup, actions }: {
           </button>
         </div>
         <PriceChart bars={bars} indicators={indicators} trades={r.trades} showTrades={showTrades} compact={!isDesktop} evalBars={data.evalBars}
-          extraOverlays={trend?.overlays} extraPanes={htfPanes} focus={focusNow} />
+          extraOverlays={trend?.overlays} extraPanes={htfPanes} focus={focusNow} priceDigits={priceDigits} />
       </div>
 
       {/* Equity */}

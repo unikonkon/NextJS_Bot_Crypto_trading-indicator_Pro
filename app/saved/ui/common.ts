@@ -2,6 +2,7 @@
 import { INTERVAL_MINUTES } from "@/lib/types/kline";
 import { getIndicator, normalizeParams } from "@/lib/engine/registry";
 import { HTF_LABELS, type IndicatorDef, type Params, type StopRule, type TradeMode } from "@/lib/engine/types";
+import { fxPair } from "@/lib/forex/pairs";
 import type { SavedData, SavedStrategy } from "@/lib/saved/strategies";
 import type { BacktestSetup } from "@/app/klines/lib/backtest-load";
 import { fmtDate, fmtDays } from "@/app/klines/lib/format";
@@ -33,7 +34,11 @@ export function paramRows(def: IndicatorDef, saved: Params) {
 }
 
 export const indicatorName = (item: SavedStrategy) => getIndicator(item.indicatorId)?.name ?? item.indicatorName;
-export const coinOf = (item: SavedStrategy) => item.symbol.replace(/USDT$/, "");
+/** A result of the Forex pages: its symbol is a pair id, its candles are forex ones, it opens on /forex */
+export const isForex = (item: Pick<SavedStrategy, "market">) => item.market === "forex";
+/** "BTC" / "EUR/USD" */
+export const coinOf = (item: Pick<SavedStrategy, "symbol" | "market">) =>
+  (isForex(item) ? fxPair(item.symbol)?.symbol ?? item.symbol : item.symbol.replace(/USDT$/, ""));
 
 /** "CCI Reversal 3D" — the trend filter the result ran with (null = none) */
 export function filterOf(item: SavedStrategy): string | null {

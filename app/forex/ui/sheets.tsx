@@ -44,10 +44,14 @@ export function PairSheet({ open, onClose, selected, onPick }: { open: boolean; 
 
 type Filter = "all" | Category;
 
-/** Indicators that work on forex candles (the ones that need volume are left out and counted) */
+/**
+ * Indicators that work on forex candles (the ones that need volume are left out and counted).
+ * `selected`: one id, or — to pick several — the list of ids; the sheet then stays open and `onPick` toggles.
+ */
 export function FxIndicatorSheet({ open, onClose, selected, onPick, title = "เลือก indicator" }: {
-  open: boolean; onClose: () => void; selected: string; onPick: (id: string) => void; title?: string;
+  open: boolean; onClose: () => void; selected: string | string[]; onPick: (id: string) => void; title?: string;
 }) {
+  const multi = Array.isArray(selected);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const all = useMemo(() => fxIndicators(), []);
@@ -60,7 +64,7 @@ export function FxIndicatorSheet({ open, onClose, selected, onPick, title = "เ
 
   return (
     <Sheet open={open} onClose={onClose} title={title}
-      description={`${all.length} ตัวที่ใช้กับ forex ได้ · อีก ${FX_NEEDS_VOLUME.size} ตัวต้องใช้ volume ซึ่งตลาด forex ไม่มี จึงไม่แสดง`}>
+      description={`${multi ? `เลือกแล้ว ${selected.length} · ` : ""}${all.length} ตัวที่ใช้กับ forex ได้ · อีก ${FX_NEEDS_VOLUME.size} ตัวต้องใช้ volume ซึ่งตลาด forex ไม่มี จึงไม่แสดง`}>
       <div className="space-y-3 p-4">
         <label className="flex h-10 items-center gap-2 rounded-md border px-3 focus-within:border-ring">
           <MagnifyingGlass size={14} className="shrink-0 text-muted-foreground" />
@@ -77,10 +81,10 @@ export function FxIndicatorSheet({ open, onClose, selected, onPick, title = "เ
         </div>
         <ul className="divide-y rounded-md border">
           {items.map((d) => {
-            const active = d.id === selected;
+            const active = multi ? selected.includes(d.id) : d.id === selected;
             return (
               <li key={d.id}>
-                <button type="button" onClick={() => { onPick(d.id); onClose(); }} aria-pressed={active}
+                <button type="button" onClick={() => { onPick(d.id); if (!multi) onClose(); }} aria-pressed={active}
                   className={cn("flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/50", active && "bg-primary/10")}>
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-2">

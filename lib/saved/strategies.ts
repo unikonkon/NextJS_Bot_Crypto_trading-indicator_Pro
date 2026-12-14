@@ -44,6 +44,11 @@ export interface SavedStrategy {
   result: SavedResult;
   /** Where it was saved from (entries saved before this field existed came from the chart page) */
   source?: "chart" | "lab";
+  /**
+   * Set on results of the Forex pages: `symbol` is then a pair id ("EURUSD"), the bars are forex candles kept on
+   * this device, and the entry is opened on /forex — not on the crypto chart page. Missing = crypto.
+   */
+  market?: "forex";
 }
 
 /**
@@ -87,6 +92,7 @@ export function makeSaved(input: {
   result: BacktestResult;
   bars: Bars;
   source?: SavedStrategy["source"];
+  market?: SavedStrategy["market"];
 }): SavedStrategy {
   const { result: r, bars } = input;
   const last = bars.length - 1;
@@ -104,6 +110,7 @@ export function makeSaved(input: {
     data: { ...input.data },
     overlays: input.overlays.map((o) => ({ id: o.id, params: { ...o.params } })),
     ...(input.source ? { source: input.source } : {}),
+    ...(input.market ? { market: input.market } : {}),
     result: {
       ...toSummary(r, 96),
       from: bars.time[start],
