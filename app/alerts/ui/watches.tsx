@@ -13,6 +13,7 @@ import { INTERVAL_MINUTES } from "@/lib/types/kline";
 import type { BotPreset } from "@/lib/trading/presets";
 import { presetBlocker, presetDirection } from "@/lib/trading/live";
 import { pnlPct } from "@/lib/alerts/history";
+import { cpuPctOf } from "@/lib/alerts/quota";
 import { MAX_WATCHES, type AlertMarket, type AlertsView } from "@/lib/alerts/types";
 import { fmtPct, fmtPrice, toneClass } from "@/app/klines/lib/format";
 import { Empty, Section, fmtCountdown, fmtTime } from "@/app/trading/Binance/ui/parts";
@@ -20,7 +21,7 @@ import { Empty, Section, fmtCountdown, fmtTime } from "@/app/trading/Binance/ui/
 type Watch = AlertsView["watches"][number];
 
 const MODE_TEXT = { long: "Long อย่างเดียว", short: "Short อย่างเดียว", both: "Long + Short" } as const;
-/** Timeframes below this make the server work almost every minute */
+/** Timeframes below this take a noticeable share of the free CPU quota (lib/alerts/quota) */
 const HEAVY_BELOW_MIN = 5;
 
 const sameSetup = (w: Watch, p: BotPreset) =>
@@ -147,7 +148,7 @@ function PresetRow({ p, market, watched, full, busy, botUses, onAdd, onDelete }:
           {b && <> · ทดสอบได้ <span className={toneClass(b.totalReturnPct)}>{fmtPct(b.totalReturnPct)}</span></>}
         </p>
         {blocker && !watched && <p className="text-[10px] leading-snug text-warn">{blocker}</p>}
-        {heavy && !blocker && !watched && <p className="text-[10px] leading-snug text-muted-foreground">Timeframe เล็กกว่า 5 นาที server ต้องคำนวณเกือบทุกนาที — ใช้โควตาแพ็กเกจฟรีมาก</p>}
+        {heavy && !blocker && !watched && <p className="text-[10px] leading-snug text-muted-foreground">Timeframe {p.interval} ใช้ Active CPU ของ Vercel ราว {Math.round(cpuPctOf(p.interval))}% ของโควตาฟรี</p>}
         {botUses && <p className="text-[10px] leading-snug text-muted-foreground">บอทในแท็บบอท เลือกกลยุทธ์นี้อยู่</p>}
       </div>
       {watched ? (

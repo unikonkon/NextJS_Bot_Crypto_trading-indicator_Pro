@@ -41,7 +41,7 @@ export function SchedulerStrip({ tick, now, busy, onCheck }: { tick: AlertsView[
         ) : ok ? (
           <>server ตรวจทุกนาที · ครั้งล่าสุด <b className="tabular-nums">{ago(age!)}</b></>
         ) : (
-          <><b className="text-warn">ตัวตั้งเวลาหยุดเรียก server</b> — ครั้งล่าสุด {ago(age!)} ระหว่างนี้จะไม่มีแจ้งเตือน</>
+          <><b className="text-warn">ตัวตั้งเวลาหยุดเรียก server</b> — ครั้งล่าสุด {ago(age!)} ระหว่างนี้จะไม่มีแจ้งเตือน · cron-job.org ปิดงานเองเมื่อเรียกล้มเหลวติดกันเกิน 25 ครั้ง ให้เข้าไปเปิดงานอีกครั้ง</>
         )}
       </p>
       <Button variant="outline" size="sm" onClick={onCheck} disabled={busy}>

@@ -18,6 +18,7 @@ import {
 import { useLivePrices, priceKey } from "./lib/prices";
 import { ChannelsSection, type ChannelActions } from "./ui/channels";
 import { HistorySection } from "./ui/history";
+import { QuotaInfo } from "./ui/quota-info";
 import { SchedulerStrip, SetupGuide, useNow } from "./ui/setup";
 import { StorageInfo } from "./ui/storage-info";
 import { WatchesSection } from "./ui/watches";
@@ -281,6 +282,8 @@ export default function AlertsPage() {
             )}
 
             {status && canUse && <StorageInfo storage={status.storage} />}
+
+            {view && <QuotaInfo watches={view.watches} />}
 
             {status && <SetupGuide status={status} hasTick={view ? !!view.tick : null} origin={boot.origin} />}
 
