@@ -113,7 +113,8 @@
 | `/api/binance/order/open` | POST | ดู Open Orders | `https://api.binance.com/api/v3/openOrders` |
 | `/api/binance/order/cancel` | POST | ยกเลิก Order | `https://api.binance.com/api/v3/order` (DELETE) |
 | `/api/server-ip` | GET | ดึง Server IP | `https://api.ipify.org?format=json` |
-| `/api/forex` | GET | ดึงข้อมูล Forex | `https://api.twelvedata.com/time_series` |
+| `/api/forex` | GET | แท่งเทียน Forex (ต้องใช้รหัสผ่านแจ้งเตือน) | `https://api.twelvedata.com/time_series` |
+| `/api/forex/alerts` | POST | แจ้งเตือน Forex | Upstash Redis + Twelve Data |
 | `/api/dataShowUI` | GET | จัดการไฟล์ CSV | Local filesystem |
 
 ### การ Authentication กับ Binance
@@ -398,57 +399,41 @@ GET /api/server-ip
 
 ---
 
-### 7. `GET /api/forex` — ดึงข้อมูล Forex
+### 7. `GET /api/forex` — แท่งเทียน Forex (ใช้โดยหน้า `/forex`)
 
-ดึงข้อมูลราคา Forex จาก Twelve Data API แล้วแปลงเป็นรูปแบบ Binance Kline
+ดึงแท่งเทียนของคู่เงินจาก Twelve Data ทีละหน้า (สูงสุด 5,000 แท่งต่อ 1 credit) ตัดแท่งเสาร์–อาทิตย์ออก และส่งเวลาเป็น UTC
+ต้องส่ง header `x-alerts-key: <ALERTS_PASSWORD>` เพราะทุกครั้งที่เรียกใช้โควตาของคีย์ข้อมูล (แผนฟรี 800 ครั้งต่อวัน, 8 ครั้งต่อนาที)
 
 **Query Parameters:**
 
-| Parameter | Type | Required | Default | คำอธิบาย |
-|-----------|------|----------|---------|----------|
-| `symbol` | string | ใช่ | - | คู่เงิน เช่น `EUR/USD`, `XAU/USD`, `USD/THB` |
-| `interval` | string | ใช่ | - | ช่วงเวลา เช่น `1m`, `5m`, `1h`, `1d` |
-| `limit` | string | ไม่ | `"200"` | จำนวนแท่งเทียน |
-| `startTime` | string | ไม่ | - | เวลาเริ่มต้น (ISO format) |
-| `endTime` | string | ไม่ | - | เวลาสิ้นสุด (ISO format) |
-
-**Interval Mapping (ระบบแปลงอัตโนมัติ):**
-
-| ส่งมา | แปลงเป็น (Twelve Data) |
-|-------|----------------------|
-| `1m` | `1min` |
-| `3m` | `3min` |
-| `5m` | `5min` |
-| `15m` | `15min` |
-| `30m` | `30min` |
-| `1h` | `1h` |
-| `2h` | `2h` |
-| `4h` | `4h` |
-| `1d` | `1day` |
-| `1w` | `1week` |
-| `1M` | `1month` |
-
-**ตัวอย่างการเรียก:**
-
-```
-GET /api/forex?symbol=EUR/USD&interval=1h&limit=100
-GET /api/forex?symbol=XAU/USD&interval=1d
-```
+| Parameter | Required | คำอธิบาย |
+|-----------|----------|----------|
+| `pair` | ใช่ | รหัสคู่เงินตาม `lib/forex/pairs.ts` เช่น `EURUSD`, `USDJPY`, `XAUUSD` |
+| `tf` | ใช่ | `5m`, `15m`, `30m` หรือ `1h` — timeframe ที่ใหญ่กว่า (2h, 4h, 1d, 1w) สร้างจากแท่ง 1h ใน `lib/forex/bars.ts` โดยตัดวันที่ 17:00 นิวยอร์ก |
+| `limit` | ไม่ | จำนวนแท่งที่ขอ (1–5000, ค่าเริ่มต้น 5000) นับรวมแท่งวันหยุดที่ถูกตัดออก |
+| `end` | ไม่ | เวลาสิ้นสุดเป็น ms สำหรับดึงย้อนหลังหน้าถัดไป |
 
 **Response สำเร็จ (200):**
 
-ข้อมูลถูกแปลงเป็นรูปแบบเดียวกับ Binance Kline:
-
 ```json
-[
-  [1710000000000, "1.0850", "1.0870", "1.0840", "1.0860", "0", 1710003599999, "0", 0, "0", "0"],
-  ...
-]
+{
+  "rows": [[1797235200000, 1.07694, 1.07752, 1.07624, 1.07641]],
+  "oldest": 1797235200000,
+  "more": true,
+  "creditsLeft": 7,
+  "usage": { "day": "2026-12-14", "used": 65, "limit": 800, "syncedAt": null, "resetAt": 1797292800000 }
+}
 ```
 
-**หมายเหตุ:** Forex ไม่มี volume จริง → ค่า volume จะเป็น `"0"`
+`rows` = `[openTime(ms), open, high, low, close]` เรียงจากเก่าไปใหม่ · Forex ไม่มี volume · `401` รหัสผ่านผิด · `429` โควตาหมด (`limit`: `"minute"` หรือ `"day"`)
 
-**ต้องการ ENV:** `TWELVE_DATA_API_KEY` ใน `.env.local`
+`usage` = จำนวน credit ที่ใช้ไปวันนี้ (วันตัดที่ 00:00 UTC) ซึ่ง server นับเองใน `lib/forex/usage.ts` ทุกครั้งที่เรียก Twelve Data ทั้งจากหน้ากราฟและรอบแจ้งเตือน เพราะการถามยอดจาก Twelve Data ใช้ 1 credit · action `usage` ของ `/api/forex/alerts` ถามยอดจริงแล้วแทนที่ตัวนับ
+
+หน้า `/forex` เก็บแท่งเทียนไว้ใน IndexedDB ของเบราว์เซอร์และใช้ชุดนั้นก่อนเสมอ — การเปิดหน้า เปลี่ยนคู่เงิน timeframe หรือการตั้งค่า ไม่เรียก endpoint นี้ จะเรียกเมื่อกดปุ่มดึงข้อมูลหรืออัปเดตเท่านั้น
+
+แจ้งเตือน forex อยู่ที่ `POST /api/forex/alerts` (รหัสผ่านเดียวกัน) และถูกตรวจในรอบเดียวกับ `/api/alerts/cron`
+
+**ต้องการ ENV:** `TWELVE_DATA_API_KEY` และ `ALERTS_PASSWORD`
 
 ---
 

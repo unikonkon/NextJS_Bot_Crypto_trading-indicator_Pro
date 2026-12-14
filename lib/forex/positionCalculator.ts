@@ -1,121 +1,63 @@
-// lib/forex/positionCalculator.ts
+/**
+ * Position size for a forex trade: how many lots risk a chosen share of the account when the stop-loss is
+ * a given number of pips away. Pure. The account is in USD.
+ *
+ *   pip value of 1 lot (in the quote currency) = pip × contract        EUR/USD: 0.0001 × 100,000 = 10 USD
+ *   … in USD = that × (USD per 1 unit of the quote currency)           USD/JPY at 160: 1,000 JPY / 160 = 6.25 USD
+ *   lots = risk in USD ÷ (stop-loss pips × pip value of 1 lot in USD)  rounded down to 0.01 lot
+ */
+import { fxPair, type FxPair } from "./pairs";
 
-export interface ForexPair {
-    symbol: string;        // "EUR/USD"
-    bid: number;           // 1.08450
-    ask: number;           // 1.08460
-    pipSize: number;       // 0.0001 (JPY pairs = 0.01)
-    quoteCurrency: string; // "USD"
-    baseCurrency: string;  // "EUR"
-  }
-  
-  export interface PositionInput {
-    accountBalance: number;    // USD
-    riskPercent: number;       // 1.0 = 1%
-    stopLossPips: number;      // จำนวน pip ที่ยอม SL
-    takeProfitPips?: number;   // optional
-    leverage: number;          // 100 = 1:100
-    pair: ForexPair;
-    usdQuoteRate?: number;     // ใช้เมื่อ quote ไม่ใช่ USD เช่น EUR/GBP ต้องรู้ GBP/USD
-  }
-  
-  export interface PositionResult {
-    // --- Lot & Units ---
-    lotSize: number;            // 0.23
-    units: number;              // 23,000
-    lotType: string;            // "Mini"
-  
-    // --- Risk ---
-    riskAmount: number;         // $100
-    pipValue: number;           // per standard lot in USD
-    pipValueForLot: number;     // pip value × lot size
-  
-    // --- Margin ---
-    marginRequired: number;     // USD ที่ต้องใช้ค้ำ
-    marginPercent: number;      // % ของ balance
-  
-    // --- Spread ---
-    spreadPips: number;         // ask - bid / pipSize
-    spreadCost: number;         // USD ต้นทุน spread
-  
-    // --- TP/SL Levels ---
-    stopLossAmount: number;     // USD เสีย
-    takeProfitAmount?: number;  // USD ได้
-    riskRewardRatio?: number;   // 1:2.5
-  
-    // --- Swap (daily estimate) ---
-    swapEstimateLong?: number;  // ต้องรับจาก broker
-  }
-  
-  export function calculatePosition(input: PositionInput): PositionResult {
-    const { accountBalance, riskPercent, stopLossPips, takeProfitPips, leverage, pair } = input;
-  
-    // ── 1. Risk Amount ──────────────────────────────────────
-    const riskAmount = accountBalance * (riskPercent / 100);
-  
-    // ── 2. Pip Value (per Standard Lot = 100,000 units) ─────
-    // ถ้า USD เป็น quote (EUR/USD, GBP/USD) → pip value = 0.0001 × 100,000 = $10
-    // ถ้า USD เป็น base (USD/JPY) → pip value = 0.01 × 100,000 / currentPrice
-    // ถ้า cross pair → pip value ต้องแปลง quote currency → USD
-    let pipValuePerStandardLot: number;
-  
-    if (pair.quoteCurrency === "USD") {
-      pipValuePerStandardLot = pair.pipSize * 100_000; // = $10 for 4-decimal pairs
-    } else if (pair.baseCurrency === "USD") {
-      // USD/JPY: pip = 0.01, price ~156.00
-      pipValuePerStandardLot = (pair.pipSize * 100_000) / pair.bid;
-    } else {
-      // Cross pair: EUR/GBP → pip value in GBP → แปลงเป็น USD ด้วย usdQuoteRate
-      const usdRate = input.usdQuoteRate ?? 1;
-      pipValuePerStandardLot = (pair.pipSize * 100_000) / pair.bid / usdRate;
-    }
-  
-    // ── 3. Lot Size ──────────────────────────────────────────
-    // lot = riskAmount / (SL_pips × pipValue_per_standard_lot)
-    const rawLotSize = riskAmount / (stopLossPips * pipValuePerStandardLot);
-    const lotSize = Math.floor(rawLotSize * 100) / 100; // round down to 0.01
-    const units = Math.round(lotSize * 100_000);
-  
-    // ── 4. Lot Type Label ────────────────────────────────────
-    const lotType =
-      units >= 100_000 ? "Standard" :
-      units >= 10_000  ? "Mini" :
-      units >= 1_000   ? "Micro" : "Nano";
-  
-    // ── 5. Actual Pip Value for this lot ────────────────────
-    const pipValueForLot = pipValuePerStandardLot * lotSize;
-  
-    // ── 6. Spread ────────────────────────────────────────────
-    const spreadPips = (pair.ask - pair.bid) / pair.pipSize;
-    const spreadCost = spreadPips * pipValueForLot;
-  
-    // ── 7. Margin Required ───────────────────────────────────
-    // margin = (lot × 100,000 × price) / leverage
-    const marginRequired = (lotSize * 100_000 * pair.ask) / leverage;
-    const marginPercent = (marginRequired / accountBalance) * 100;
-  
-    // ── 8. SL / TP amounts ───────────────────────────────────
-    const stopLossAmount = stopLossPips * pipValueForLot;
-    const takeProfitAmount = takeProfitPips != null
-      ? takeProfitPips * pipValueForLot
-      : undefined;
-    const riskRewardRatio = takeProfitAmount != null
-      ? takeProfitAmount / stopLossAmount
-      : undefined;
-  
-    return {
-      lotSize,
-      units,
-      lotType,
-      riskAmount,
-      pipValue: pipValuePerStandardLot,
-      pipValueForLot,
-      marginRequired,
-      marginPercent,
-      spreadPips,
-      spreadCost,
-      stopLossAmount,
-      takeProfitAmount,
-      riskRewardRatio,
-    };
-  }
+/**
+ * Where the USD value of the quote currency comes from:
+ *   "usd"     the quote is USD — it is 1
+ *   "self"    the base is USD (USD/JPY) — it is 1 ÷ the pair's own price
+ *   a pair    a cross (EUR/GBP → GBP/USD, EUR/JPY → USD/JPY): that pair's price, inverted when USD is its base
+ */
+export function quoteSource(pair: FxPair): "usd" | "self" | { pair: FxPair; invert: boolean } | null {
+  if (pair.quote === "USD") return "usd";
+  if (pair.base === "USD") return "self";
+  const direct = fxPair(`${pair.quote}USD`);
+  if (direct) return { pair: direct, invert: false };
+  const inverse = fxPair(`USD${pair.quote}`);
+  return inverse ? { pair: inverse, invert: true } : null;
+}
+
+export interface LotInput {
+  pair: FxPair;
+  /** Current price of the pair */
+  price: number;
+  /** USD per 1 unit of the pair's quote currency (see quoteSource) */
+  quoteUsd: number;
+  balance: number;
+  /** % of the balance lost when the stop-loss is hit */
+  riskPct: number;
+  stopPips: number;
+  /** 100 = 1:100 */
+  leverage: number;
+}
+
+export interface LotResult {
+  lots: number;
+  units: number;
+  /** USD one pip is worth at 1 lot / at this position */
+  pipValueLot: number;
+  pipValue: number;
+  /** USD lost at the stop-loss with the rounded size (a little under the asked risk) */
+  riskUsd: number;
+  /** USD the broker holds for the position */
+  margin: number;
+  marginPct: number;
+}
+
+export function calcLot(i: LotInput): LotResult | null {
+  const { pair } = i;
+  if (!(i.price > 0) || !(i.quoteUsd > 0) || !(i.balance > 0) || !(i.riskPct > 0) || !(i.stopPips > 0) || !(i.leverage > 0)) return null;
+  const pipValueLot = pair.pip * pair.contract * i.quoteUsd;
+  const lots = Math.floor(((i.balance * i.riskPct) / 100 / (i.stopPips * pipValueLot)) * 100 + 1e-9) / 100;
+  const units = lots * pair.contract;
+  const pipValue = pipValueLot * lots;
+  // Notional in USD: units of the base × its USD price (price in quote currency × USD per quote unit)
+  const margin = (units * i.price * i.quoteUsd) / i.leverage;
+  return { lots, units, pipValueLot, pipValue, riskUsd: pipValue * i.stopPips, margin, marginPct: (margin / i.balance) * 100 };
+}

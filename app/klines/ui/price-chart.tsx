@@ -54,6 +54,8 @@ interface Props {
   priceLines?: ChartPriceLine[];
   /** Do not draw an exit marker for the trade that is only closed by the end of the data (still open live) */
   hideEndExit?: boolean;
+  /** Decimals of the price scale and the legend (forex: 5, yen pairs 3). Omitted: as before — 2 on the scale */
+  priceDigits?: number;
 }
 
 export interface LiveBar {
@@ -122,8 +124,9 @@ function plotData(times: UTCTimestamp[], s: SeriesPlot) {
   return out;
 }
 
-function writeLegend(el: HTMLDivElement | null, b: Bars, idx: number, live?: LiveBar | null) {
+function writeLegend(el: HTMLDivElement | null, b: Bars, idx: number, live?: LiveBar | null, digits?: number) {
   if (!el || b.length === 0) return;
+  const fmt = digits === undefined ? fmtPrice : (v: number) => v.toFixed(digits);
   const i = Math.max(0, Math.min(b.length - 1, idx));
   const useLive = !!live && idx >= b.length;
   const o = useLive ? live.open : b.open[i], h = useLive ? live.high : b.high[i], l = useLive ? live.low : b.low[i], c = useLive ? live.close : b.close[i];
@@ -131,14 +134,14 @@ function writeLegend(el: HTMLDivElement | null, b: Bars, idx: number, live?: Liv
   const tone = c >= o ? UP : DOWN;
   // Values are numbers formatted by us — safe to inject
   el.innerHTML =
-    `<span>O <b style="color:${tone}">${fmtPrice(o)}</b></span> ` +
-    `<span>H <b style="color:${tone}">${fmtPrice(h)}</b></span> ` +
-    `<span>L <b style="color:${tone}">${fmtPrice(l)}</b></span> ` +
-    `<span>C <b style="color:${tone}">${fmtPrice(c)}</b></span> ` +
+    `<span>O <b style="color:${tone}">${fmt(o)}</b></span> ` +
+    `<span>H <b style="color:${tone}">${fmt(h)}</b></span> ` +
+    `<span>L <b style="color:${tone}">${fmt(l)}</b></span> ` +
+    `<span>C <b style="color:${tone}">${fmt(c)}</b></span> ` +
     `<b style="color:${tone}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</b>`;
 }
 
-export default function PriceChart({ bars, indicators, trades, showTrades, compact, evalBars, extraOverlays, extraPanes, focus, fitKey, liveBar, priceLines, hideEndExit }: Props) {
+export default function PriceChart({ bars, indicators, trades, showTrades, compact, evalBars, extraOverlays, extraPanes, focus, fitKey, liveBar, priceLines, hideEndExit, priceDigits }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const legendRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -148,6 +151,8 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
   const indicatorSeriesRef = useRef<ISeriesApi<SeriesType>[]>([]);
   const fittedBarsRef = useRef<Bars | string | null>(null);
   const focusLinesRef = useRef<IPriceLine[]>([]);
+  const digitsRef = useRef(priceDigits);
+  digitsRef.current = priceDigits;
   const userLinesRef = useRef<IPriceLine[]>([]);
   const shownLenRef = useRef(0);
   const barsRef = useRef(bars);
@@ -207,7 +212,7 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
       // Not hovering → the newest candle (the one in progress when there is one)
       let i = liveRef.current ? b.length : b.length - 1;
       if (param?.logical !== undefined && param.time !== undefined) i = Math.round(param.logical);
-      writeLegend(legendRef.current, b, i, liveRef.current);
+      writeLegend(legendRef.current, b, i, liveRef.current, digitsRef.current);
     };
     chart.subscribeCrosshairMove(renderLegend);
 
@@ -228,6 +233,11 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
       shownLenRef.current = 0;
     };
   }, []);
+
+  // ─── Price decimals (only when asked for) ─────────────────
+  useEffect(() => {
+    if (priceDigits !== undefined) candleRef.current?.applyOptions({ priceFormat: { type: "price", precision: priceDigits, minMove: 10 ** -priceDigits } });
+  }, [priceDigits]);
 
   // ─── Theme ────────────────────────────────────────────────
   useEffect(() => {
@@ -315,7 +325,7 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
     const fitToken = fitKey ?? bars;
     if (fittedBarsRef.current !== fitToken && bars.length > 0) {
       fittedBarsRef.current = fitToken;
-      writeLegend(legendRef.current, bars, bars.length - 1);
+      writeLegend(legendRef.current, bars, bars.length - 1, null, digitsRef.current);
       const n = bars.length;
       chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - (compact ? 120 : 220)), to: n + 3 });
     } else if (rangeBefore && lenBefore > 0 && bars.length !== lenBefore) {
@@ -337,7 +347,7 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
     } catch {
       /* older than the newest drawn candle — the next full update fixes it */
     }
-    writeLegend(legendRef.current, bars, n, liveBar);
+    writeLegend(legendRef.current, bars, n, liveBar, digitsRef.current);
   }, [bars, plots, compact, extraOverlays, extraPanes, liveBar]);
 
   // ─── Live: price lines (entry / stop-loss / take-profit) ──

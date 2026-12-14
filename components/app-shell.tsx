@@ -9,14 +9,14 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { BellRinging, BookmarkSimple, ChartLineUp, CircleNotch, Flask, Robot, type Icon } from "@phosphor-icons/react";
+import { BellRinging, BookmarkSimple, ChartLineUp, CircleNotch, CurrencyCircleDollar, Flask, Robot, type Icon } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { getLabServerState, getLabState, subscribeLab } from "@/app/klines/lab/lib/runner";
 import { useBotSession } from "@/app/trading/Binance/lib/bot-session";
 
 interface Tab {
-  id: "chart" | "lab" | "bot" | "alerts" | "saved";
+  id: "chart" | "lab" | "bot" | "alerts" | "saved" | "forex";
   href: string;
   /** Shown from `lg` up */
   label: string;
@@ -32,6 +32,8 @@ const TABS: Tab[] = [
   { id: "bot", href: "/trading/Binance", label: "บอท", long: "บอท Binance", icon: Robot, match: (p) => p.startsWith("/trading") },
   { id: "alerts", href: "/alerts", label: "แจ้งเตือน", long: "แจ้งเตือน", icon: BellRinging, match: (p) => p.startsWith("/alerts") },
   { id: "saved", href: "/saved", label: "บันทึก", long: "ที่บันทึกไว้", icon: BookmarkSimple, match: (p) => p.startsWith("/saved") },
+  // Its own world (app/forex): other data, other costs, its own alerts
+  { id: "forex", href: "/forex", label: "Forex", long: "Forex", icon: CurrencyCircleDollar, match: (p) => p.startsWith("/forex") },
 ];
 
 /** Scroll this far before the direction counts — a resting thumb must not flip the menu */
@@ -143,8 +145,9 @@ export function AppShell({ children }: { children: ReactNode }) {
       <nav aria-label="เมนูหลัก" data-compact={compact || undefined}
         className={cn(
           "group/dock fixed bottom-[var(--dock-gap)] left-1/2 z-40 flex -translate-x-1/2 items-center rounded-full border bg-muted shadow-[0_8px_24px_rgb(0_0_0/0.28)] dark:shadow-[0_8px_24px_rgb(0_0_0/0.5)] lg:hidden",
-          "gap-1.5 p-1.5 transition-[gap,padding] duration-200 ease-out motion-reduce:transition-none",
-          "data-[compact]:gap-1 data-[compact]:p-1",
+          // Six icons on a 360px phone: 6 × 48 + 5 × 4 + 12 = 320px
+          "gap-1 p-1.5 transition-[gap,padding] duration-200 ease-out motion-reduce:transition-none",
+          "data-[compact]:gap-0.5 data-[compact]:p-1",
         )}>
         {TABS.map((t) => {
           const active = t.match(path);
@@ -153,10 +156,10 @@ export function AppShell({ children }: { children: ReactNode }) {
               aria-label={t.id === "lab" && labRunning ? `${t.long} · กำลังรัน` : t.id === "bot" && botRunning ? `${t.long} · บอททำงาน` : t.long}
               className={cn(
                 // The tap area stays 44px tall when the menu is small (the ::after reaches past the pill)
-                "relative flex h-[3.25rem] w-14 items-center justify-center rounded-full after:absolute after:-inset-y-1.5 after:inset-x-0",
+                "relative flex h-[3.25rem] w-12 items-center justify-center rounded-full after:absolute after:-inset-y-1.5 after:inset-x-0",
                 "transition-[width,height,background-color,color] duration-200 ease-out motion-reduce:transition-none",
                 "[&_svg]:size-[22px] [&_svg]:transition-[width,height] [&_svg]:duration-200 motion-reduce:[&_svg]:transition-none",
-                "group-data-[compact]/dock:h-9 group-data-[compact]/dock:w-11 group-data-[compact]/dock:[&_svg]:size-[18px]",
+                "group-data-[compact]/dock:h-9 group-data-[compact]/dock:w-10 group-data-[compact]/dock:[&_svg]:size-[18px]",
                 active ? "bg-primary text-primary-foreground" : "text-foreground hover:bg-foreground/10",
               )}>
               {mark(t, active)}
