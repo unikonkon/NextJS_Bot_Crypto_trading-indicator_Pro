@@ -414,7 +414,8 @@ export default function KlinesPage() {
     sendToLab((cur) => {
       const ids = cur.pick === "custom" ? [...new Set([...cur.ids, def.id])] : [def.id];
       setLabList(ids.length);
-      return { pick: "custom", ids, override: null };
+      // Only the list changes — the lab's own steps stay as the user left them
+      return { pick: "custom", ids, override: null, tuneOn: cur.tuneOn, stopsOn: cur.stopsOn };
     });
   }, [def.id]);
 

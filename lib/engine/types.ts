@@ -370,8 +370,23 @@ export interface BacktestResult extends BacktestStats, RunInfo {
   reasons: (string | null)[] | null;
 }
 
+/** One part of a backtest cut in two at a bar (see `splitStats`) */
+export interface PartStats {
+  /** Compounded return inside the part, % */
+  ret: number;
+  /** Trades closed inside the part, and the share of them that won, % */
+  n: number;
+  win: number;
+  /** Largest drawdown inside the part, % */
+  dd: number;
+  /** Buy & hold over the part, % */
+  hold: number;
+}
+
 /** Light result for ranking many indicators at once */
 export interface BacktestSummary extends BacktestStats, RunInfo {
   /** Downsampled equity curve for sparklines */
   spark: number[];
+  /** The same run cut at `RunJob.splitAt`: `a` = before it (settings are chosen on it), `b` = after it (they are checked on it) */
+  parts?: { a: PartStats; b: PartStats };
 }

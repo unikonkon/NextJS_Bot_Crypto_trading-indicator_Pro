@@ -8,15 +8,16 @@
 import type { CsvFileInfo } from "@/app/api/dataShowUI/route";
 import type { Interval, KlineData } from "@/lib/types/kline";
 import { normalizeHtf } from "@/lib/engine/htf";
-import { htfWarmupBars } from "@/lib/engine/registry";
+import { getIndicator, htfWarmupBars, normalizeParams } from "@/lib/engine/registry";
 import type { RunJob } from "@/lib/engine/runner";
 import { HTF_MINUTES, type BacktestConfig, type BacktestSummary, type HtfInterval, type Params } from "@/lib/engine/types";
 import { AbortedError, BacktestPool } from "@/lib/engine/worker/pool";
 import { loadCsvFile, loadHtfBars } from "../../lib/batch";
 import { fetchKlinesRange, normalizeKlines } from "../../lib/kline-fetch";
 import { isKeepEnabled, loadRangeStored } from "../../lib/kline-store";
-import { datasetsOf, recordSpeed, resolveWindow, strategyIds, usesStore, workOf, type LabPlan } from "./plan";
+import { datasetsOf, LAB_MAX_SET_RUNS, recordSpeed, resolveWindow, runsOf, shapeOf, strategyIds, usesStore, workOf, type LabPlan, type LabShape } from "./plan";
 import { getRun, keepSparks, newRunId, putRows, putRun, toRow, type LabDatasetState, type LabRow, type LabRun } from "./store";
+import { stopSets, tunePlan, TUNE_SPLIT, typicalRangePct } from "./tune";
 
 /** 2017-01-01 UTC — Binance has no klines before 2017 */
 const EXCHANGE_START = Date.UTC(2017, 0, 1);
@@ -79,16 +80,39 @@ async function loadBars(ds: LabDatasetState, signal: AbortSignal, onLoaded: (n: 
   return { klines: rows, fetched: rows.length };
 }
 
-function jobsOf(run: LabRun, ds: LabDatasetState): { job: RunJob; s: string; f: string | null }[] {
-  const out: { job: RunJob; s: string; f: string | null }[] = [];
-  for (const s of run.strategies) {
-    const base = { indicatorId: s, params: run.params[s], config: run.config, full: false };
-    out.push({ job: base, s, f: null });
-    for (const f of ds.pairs) {
-      const [id, tf] = f.split("@");
-      out.push({ job: { ...base, config: { ...run.config, htf: { enabled: true, interval: tf as HtfInterval, indicator: id, params: { [id]: run.params[id] ?? {} } } } }, s, f });
-    }
-  }
+/** Setups per strategy of a run (one each in runs made before the lab could look for settings) */
+export const shapeOfRun = (run: LabRun): LabShape[] => run.shape ?? run.strategies.map(() => ({ p: 1, x: 1 }));
+
+interface LabJob {
+  job: RunJob;
+  s: string;
+  f: string | null;
+  p: number;
+  x: number;
+}
+
+/**
+ * Every backtest of one dataset: strategy × parameter set × Stop Loss / Take Profit set × (unfiltered + each filter).
+ * Ordered so the backtests sharing a parameter set follow each other — the workers compute the indicator once for them.
+ */
+function jobsOf(run: LabRun, ds: LabDatasetState, splitAt: number | undefined): LabJob[] {
+  const out: LabJob[] = [];
+  const shape = shapeOfRun(run);
+  run.strategies.forEach((s, k) => {
+    const sets = run.variants?.[s] ?? [run.params[s]];
+    const stops = shape[k].x > 1 && ds.stops ? ds.stops : [null];
+    sets.forEach((params, p) => {
+      stops.forEach((stop, x) => {
+        const config = stop && x > 0 ? { ...run.config, stopLoss: stop.sl, takeProfit: stop.tp } : run.config;
+        const base: RunJob = { indicatorId: s, params, config, full: false, ...(splitAt ? { splitAt } : {}) };
+        out.push({ job: base, s, f: null, p, x });
+        for (const f of ds.pairs) {
+          const [id, tf] = f.split("@");
+          out.push({ job: { ...base, config: { ...config, htf: { enabled: true, interval: tf as HtfInterval, indicator: id, params: { [id]: run.params[id] ?? {} } } } }, s, f, p, x });
+        }
+      });
+    });
+  });
   return out;
 }
 
@@ -123,12 +147,13 @@ async function execute(first: LabRun, c: AbortController) {
   let pool: BacktestPool | null = null;
   try {
     for (let i = 0; i < run.datasets.length && !c.signal.aborted; i++) {
-      const ds = run.datasets[i];
+      let ds = run.datasets[i];
       if (ds.status !== "pending") continue;
-      const jobs = jobsOf(run, ds);
+      const shape = shapeOfRun(run);
+      const total = runsOf(shape, ds.pairs.length);
       const at = (p: Partial<LabProgress>, force = true) => {
         if (!force && performance.now() - lastEmit < 150) return;
-        emit({ progress: { index: i, stage: "load", loaded: 0, done: 0, total: jobs.length, ...p } });
+        emit({ progress: { index: i, stage: "load", loaded: 0, done: 0, total, ...p } });
       };
       try {
         at({});
@@ -138,6 +163,13 @@ async function execute(first: LabRun, c: AbortController) {
         if (c.signal.aborted) break;
         if (klines.length < 50) throw new Error(`ข้อมูลไม่พอ (${klines.length} แท่ง)`);
         const tfMs = klines.length > 1 ? klines[1].openTime - klines[0].openTime : 60_000;
+        // Looking for settings: they are chosen on the first part of the data and checked on the rest
+        const splitAt = run.split ? Math.floor(klines.length * run.split) : undefined;
+        const tried = run.plan.stopsOn && shape.some((x) => x.x > 1)
+          ? stopSets(run.plan.stopKinds, run.plan.stopDepth, run.config, typicalRangePct(klines))
+          : undefined;
+        ds = { ...ds, stops: tried, split: splitAt ? { index: splitAt, time: klines[splitAt].openTime } : undefined };
+        const jobs = jobsOf(run, ds, splitAt);
 
         at({ stage: "filter", loaded: klines.length });
         const sets = ds.pairs.length ? await loadFilterBars(run, ds, klines, tfMs) : {};
@@ -151,14 +183,14 @@ async function execute(first: LabRun, c: AbortController) {
         at({ stage: "run", loaded: klines.length });
         const t1 = performance.now();
         const outs = await pool.runMany(jobs.map((j) => j.job), (done) => at({ stage: "run", loaded: klines.length, done }, false), c.signal);
-        recordSpeed("work", workOf(klines.length, run.strategies.length, ds.pairs.length), (performance.now() - t1) / 1000);
+        recordSpeed("work", workOf(klines.length, shape, ds.pairs.length), (performance.now() - t1) / 1000);
 
-        const rows: LabRow[] = keepSparks(outs.map((o, k) => toRow(jobs[k].s, jobs[k].f, o as BacktestSummary | Error)));
+        const rows: LabRow[] = keepSparks(outs.map((o, k) => toRow(jobs[k].s, jobs[k].f, o as BacktestSummary | Error, jobs[k].p, jobs[k].x)));
         await putRows(run.id, ds.key, rows);
         const last = klines[klines.length - 1];
         await save({
           datasets: setDataset(i, {
-            status: "done", error: undefined, bars: klines.length,
+            status: "done", error: undefined, bars: klines.length, stops: ds.stops, split: ds.split,
             loaded: { bars: klines.length, from: klines[0].openTime, to: last.openTime, firstPrice: +klines[0].open, lastPrice: +last.close },
           }),
         });
@@ -199,11 +231,28 @@ export async function startLabRun(plan: LabPlan, ctx: LabContext): Promise<strin
   const used = new Set([...strategies, ...datasets.flatMap((d) => d.pairs.map((f) => f.split("@")[0]))]);
   const params: Record<string, Params> = {};
   for (const id of used) if (ctx.params[id]) params[id] = { ...ctx.params[id] };
+  const config: BacktestConfig = { ...ctx.config, htf: { ...normalizeHtf(ctx.config.htf), enabled: false } };
+  // The sets are fixed here, with the run: continuing it later must try exactly the same ones
+  const shape = shapeOf(plan, strategies, ctx.params, config);
+  const tuning = shape.some((x) => x.p > 1 || x.x > 1);
+  let variants: Record<string, Params[]> | undefined;
+  if (plan.tuneOn) {
+    variants = {};
+    for (const id of strategies) {
+      const def = getIndicator(id);
+      if (def) variants[id] = tunePlan(def, normalizeParams(def, ctx.params[id]), plan.tuneDepth).variants;
+    }
+  }
+  const largest = datasets.reduce((n, d) => Math.max(n, runsOf(shape, d.pairs.length)), 0);
+  if (largest > LAB_MAX_SET_RUNS) {
+    throw new Error(`ชุดข้อมูลหนึ่งมี ${largest.toLocaleString()} รอบ เกิน ${LAB_MAX_SET_RUNS.toLocaleString()} — ลดจำนวนกลยุทธ์ ระดับความละเอียด หรือตัวกรอง`);
+  }
   const run: LabRun = {
-    id: newRunId(), createdAt: now, updatedAt: now, plan, window, strategies, params,
-    config: { ...ctx.config, htf: { ...normalizeHtf(ctx.config.htf), enabled: false } },
+    id: newRunId(), createdAt: now, updatedAt: now, plan, window, strategies, params, config,
+    ...(tuning ? { shape, split: TUNE_SPLIT } : {}),
+    ...(variants ? { variants } : {}),
     datasets, status: "running",
-    runs: datasets.reduce((n, d) => n + strategies.length * (d.pairs.length + 1), 0),
+    runs: datasets.reduce((n, d) => n + runsOf(shape, d.pairs.length), 0),
   };
   const c = new AbortController();
   ctrl = c; // taken before the first await: a second click must not start another run

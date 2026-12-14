@@ -5,15 +5,18 @@
 import type { CsvFileInfo } from "@/app/api/dataShowUI/route";
 import { INTERVAL_MINUTES, type Interval } from "@/lib/types/kline";
 import { HTF_CHOICES } from "@/lib/engine/htf";
-import { getIndicator, htfFits, listIndicators } from "@/lib/engine/registry";
-import { HTF_MINUTES, type BacktestConfig, type HtfInterval, type Params } from "@/lib/engine/types";
+import { getIndicator, htfFits, listIndicators, normalizeParams } from "@/lib/engine/registry";
+import { DEFAULT_CONFIG, HTF_MINUTES, type BacktestConfig, type HtfInterval, type Params } from "@/lib/engine/types";
 import { fileTfMinutes } from "../../lib/batch";
 import { MAX_STORED_BARS, type StoredBarsMeta } from "../../lib/kline-store";
 import { inScope, type RankScope } from "../../lib/scope";
+import { stopCount, tunePlan, usesStops, type TuneDepth, type TuneStopKind } from "./tune";
 
 export const LAB_TFS: Interval[] = ["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h", "6h", "8h", "12h", "1d", "3d", "1w"];
 /** Most bars one dataset is run on (memory: every worker holds a copy) — a longer period keeps the newest bars */
 export const LAB_MAX_BARS = 600_000;
+/** Most backtests of one dataset (their rows are kept in memory together when the results are shown) */
+export const LAB_MAX_SET_RUNS = 60_000;
 const DAY = 86_400_000;
 /** First BTCUSDT bar on Binance */
 const EXCHANGE_START = Date.UTC(2017, 7, 17);
@@ -55,13 +58,24 @@ export interface LabPlan {
   filterOn: boolean;
   filters: string[];
   htfTfs: HtfInterval[];
+  /** Try parameter sets around each strategy's settings (see ./tune) */
+  tuneOn: boolean;
+  tuneDepth: TuneDepth;
+  /** Try Stop Loss / Take Profit sets on the strategies that take them from the trade settings */
+  stopsOn: boolean;
+  stopKinds: TuneStopKind[];
+  stopDepth: TuneDepth;
   override: LabOverride | null;
 }
 
 export const DEFAULT_PLAN: LabPlan = {
   source: "binance", coins: ["BTCUSDT"], tfs: ["5m", "15m", "1h"], files: [], period: "1y", from: "", to: "",
-  pick: "scope", scope: "all", ids: [], filterOn: false, filters: HTF_CHOICES.map((c) => c.id), htfTfs: ["1d", "3d", "1w"], override: null,
+  pick: "scope", scope: "all", ids: [], filterOn: false, filters: HTF_CHOICES.map((c) => c.id), htfTfs: ["1d", "3d", "1w"],
+  tuneOn: false, tuneDepth: "normal", stopsOn: false, stopKinds: ["atr"], stopDepth: "normal", override: null,
 };
+
+/** The "find better settings" steps as other pages must leave them: a plan sent to the lab runs plain unless it says otherwise */
+export const NO_TUNING = { tuneOn: false, stopsOn: false } as const;
 
 export interface LabWindow {
   start: number;
@@ -142,10 +156,35 @@ export function datasetsOf(p: LabPlan, win: LabWindow | null, params: Record<str
 /** Whether a dataset goes through the local bar store (larger ones are downloaded for the run only) */
 export const usesStore = (d: LabDataset, keep: boolean) => keep && !d.file && d.bars <= MAX_STORED_BARS;
 
+/** How many setups one strategy runs with on a dataset: parameter sets × Stop Loss / Take Profit sets (× its filters + 1) */
+export interface LabShape {
+  p: number;
+  x: number;
+}
+
+/** Parameter sets and Stop Loss / Take Profit sets of every strategy, as the plan asks for them */
+export function shapeOf(p: LabPlan, strategies: string[], params: Record<string, Params>, config: BacktestConfig): LabShape[] {
+  const stops = p.stopsOn && p.stopKinds.length ? stopCount(p.stopKinds, p.stopDepth, config) : 1;
+  return strategies.map((id) => {
+    const def = getIndicator(id);
+    if (!def) return { p: 1, x: 1 };
+    return {
+      p: p.tuneOn ? tunePlan(def, normalizeParams(def, params[id]), p.tuneDepth).variants.length : 1,
+      x: stops > 1 && usesStops(id, params[id]) ? stops : 1,
+    };
+  });
+}
+
+export const runsOf = (shape: LabShape[], pairs: number) => shape.reduce((n, s) => n + s.p * s.x * (pairs + 1), 0);
+
 export interface LabSize {
   window: LabWindow | null;
   sets: (LabDataset & { have: number })[];
   strategies: string[];
+  /** Aligned with `strategies` */
+  shape: LabShape[];
+  /** Backtests of the largest dataset (see LAB_MAX_SET_RUNS) */
+  setRuns: number;
   runs: number;
   bars: number;
   /** Bars still to download */
@@ -156,6 +195,8 @@ export interface LabSize {
 
 export function sizeOf(p: LabPlan, ctx: {
   now: number; favorites: string[]; params: Record<string, Params>; csvFiles: CsvFileInfo[]; stored: StoredBarsMeta[]; keep: boolean;
+  /** Trade settings of the run (decides whether "no stops" is one of the Stop Loss / Take Profit sets) */
+  config?: BacktestConfig;
 }): LabSize {
   const window = p.source === "files" ? null : resolveWindow(p, ctx.now);
   const strategies = strategyIds(p, ctx.favorites);
@@ -168,16 +209,23 @@ export function sizeOf(p: LabPlan, ctx: {
     }
     return { ...d, have };
   });
+  const shape = shapeOf(p, strategies, ctx.params, ctx.config ?? DEFAULT_CONFIG);
   return {
-    window, sets, strategies,
-    runs: sets.reduce((n, s) => n + strategies.length * (s.pairs.length + 1), 0),
+    window, sets, strategies, shape,
+    setRuns: sets.reduce((n, s) => Math.max(n, runsOf(shape, s.pairs.length)), 0),
+    runs: sets.reduce((n, s) => n + runsOf(shape, s.pairs.length), 0),
     bars: sets.reduce((n, s) => n + s.bars, 0),
     toLoad: sets.reduce((n, s) => n + (s.bars - s.have), 0),
-    work: sets.reduce((n, s) => n + workOf(s.bars, strategies.length, s.pairs.length), 0),
+    work: sets.reduce((n, s) => n + workOf(s.bars, shape, s.pairs.length), 0),
   };
 }
 
-export const workOf = (bars: number, strategies: number, pairs: number) => bars * strategies * (1 + pairs * 0.35);
+/**
+ * Compute work of one dataset in bar × run units. The indicator is computed once per parameter set — every other
+ * backtest of that set (a filter, other stops) reuses it, so it counts for less.
+ */
+export const workOf = (bars: number, shape: LabShape[], pairs: number) =>
+  bars * shape.reduce((n, s) => n + s.p * (1 + (s.x * (pairs + 1) - 1) * 0.35), 0);
 
 // ─── Speed (measured on this device, for the time estimate) ──────────────────
 
@@ -224,12 +272,15 @@ export const estimateSeconds = (size: Pick<LabSize, "toLoad" | "work" | "sets">,
 
 export const PLAN_KEY = "lab.plan";
 
-/** Change the lab's plan from another page (e.g. "test this strategy on more coins") before opening the lab */
+/**
+ * Change the lab's plan from another page (e.g. "test this strategy on more coins") before opening the lab.
+ * The "find better settings" steps are switched off unless the patch sets them: they multiply the run.
+ */
 export function sendToLab(patch: Partial<LabPlan> | ((cur: LabPlan) => Partial<LabPlan>)) {
   try {
     const raw = window.localStorage.getItem(PLAN_KEY);
     const cur: LabPlan = { ...DEFAULT_PLAN, ...(raw ? (JSON.parse(raw) as Partial<LabPlan>) : {}) };
-    window.localStorage.setItem(PLAN_KEY, JSON.stringify({ ...cur, ...(typeof patch === "function" ? patch(cur) : patch) }));
+    window.localStorage.setItem(PLAN_KEY, JSON.stringify({ ...cur, ...NO_TUNING, ...(typeof patch === "function" ? patch(cur) : patch) }));
   } catch {
     /* storage blocked — the lab opens with its last plan */
   }

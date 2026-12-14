@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { BookmarkSimple, ChartLine, Funnel, TrendDown, TrendUp } from "@phosphor-icons/react";
+import { BookmarkSimple, ChartLine, Funnel, SlidersHorizontal, Target, TrendDown, TrendUp, Warning } from "@phosphor-icons/react";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 import { getIndicator, sourceOf } from "@/lib/engine/registry";
@@ -10,8 +10,9 @@ import { fmtPct, toneClass } from "../../lib/format";
 import { Sparkline } from "../../ui/equity-chart";
 import { SourceBadge } from "../../ui/indicator-picker";
 import { baseOf } from "../lib/plan";
-import { rowKey, type LabSummary } from "../lib/results";
-import type { LabDatasetState, LabRow } from "../lib/store";
+import { baseKey, rowKey, type LabSummary } from "../lib/results";
+import { refOf, type RowRef } from "../lib/setup";
+import { isBase, type LabDatasetState, type LabRow } from "../lib/store";
 import { filterLabel, nameOf } from "./parts";
 
 /** One line of the ranking: a strategy on one coin + timeframe, or its average over the coins of a timeframe */
@@ -19,17 +20,24 @@ interface Entry {
   id: string;
   s: string;
   f: string | null;
+  p: number;
+  x: number;
   tf: string;
   ret: number;
+  /** Return on the part the settings were chosen on / the part that checks them (runs that look for settings) */
+  train: number | null;
+  test: number | null;
   trades: number;
   win: number;
   pf: number;
   dd: number;
   sharpe: number;
   /** Set for a single backtest (it can be opened on the chart) */
-  dsKey: string | null;
+  ref: RowRef | null;
+  /** Dataset whose stop set names the setup (a "%" set has other numbers on every dataset) */
+  labelKey: string | null;
   coin: string;
-  /** Single backtest: its row, and the return of the same strategy unfiltered on the same data */
+  /** Single backtest: its row, and the return of the same strategy as it was set (no filter, settings untouched) on the same data */
   row: LabRow | null;
   base: number | null;
   /** Averages: coins it ran on / with a profit, and the worst of them */
@@ -41,9 +49,11 @@ interface Entry {
 type TfMode = "all" | "split";
 type CoinMode = "each" | "avg";
 type SetupMode = "best" | "pairs";
-type SortKey = "return" | "winRate" | "pf" | "dd" | "sharpe" | "trades";
+type SortKey = "return" | "train" | "test" | "winRate" | "pf" | "dd" | "sharpe" | "trades";
 
-const SORTS: { value: SortKey; label: string }[] = [
+const SORTS: { value: SortKey; label: string; parts?: boolean }[] = [
+  { value: "train", label: "กำไรช่วงหาค่า", parts: true },
+  { value: "test", label: "กำไรช่วงตรวจ", parts: true },
   { value: "return", label: "กำไร" },
   { value: "winRate", label: "อัตราชนะ" },
   { value: "pf", label: "Profit Factor" },
@@ -62,6 +72,8 @@ const pfText = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : "∞");
 function sortValue(e: Entry, k: SortKey): number {
   switch (k) {
     case "return": return e.ret;
+    case "train": return e.train ?? e.ret;
+    case "test": return e.test ?? -Infinity;
     case "winRate": return e.win;
     case "pf": return Number.isFinite(e.pf) ? e.pf : 1e9;
     case "dd": return -e.dd;
@@ -70,22 +82,67 @@ function sortValue(e: Entry, k: SortKey): number {
   }
 }
 
-type Open = (s: string, f: string | null, datasetKey: string) => void;
-
 /** What a row can do: show its chart + summary, be saved to /saved */
 export interface RowActions {
-  onOpen: Open;
-  onSave: Open;
-  isSaved: (s: string, f: string | null, datasetKey: string) => boolean;
+  onOpen: (ref: RowRef) => void;
+  onSave: (ref: RowRef) => void;
+  isSaved: (ref: RowRef) => boolean;
   /** A save is in progress */
   busy: boolean;
 }
 
-function Line({ e, rank, showTf, showCoin, showFilter, act }: { e: Entry; rank: number; showTf: boolean; showCoin: boolean; showFilter: boolean; act: RowActions }) {
+/** In words, what a row ran with besides its filter ("" = as it was set) */
+export type SetupLabel = (r: Pick<LabRow, "s" | "p" | "x">, datasetKey: string | null) => { params: string; stops: string };
+
+/** "found on … → checked on …": the return on the part the settings were chosen on, and on the part they were not */
+export function PartsNote({ train, test }: { train: number; test: number }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-1">
+      <span>หาค่า <span className={toneClass(train)}>{fmtPct(train, 0)}</span></span>
+      <span aria-hidden>→</span>
+      <span>ตรวจ <b className={toneClass(test)}>{fmtPct(test, 0)}</b></span>
+      {train > 0 && test <= 0 && <span className="inline-flex items-center gap-0.5 text-warn"><Warning size={10} /> ดีเฉพาะช่วงหาค่า</span>}
+    </span>
+  );
+}
+
+/** Chips naming a setup: its filter, its parameters, its stops */
+export function SetupChips({ f, params, stops, showFilter, tuned }: { f: string | null; params: string; stops: string; showFilter: boolean; tuned: boolean }) {
+  const plain = !f && !params && !stops;
+  return (
+    <>
+      {f && (
+        <span className="inline-flex min-w-0 max-w-full items-center gap-1 border border-primary/40 px-1 text-primary">
+          <Funnel size={9} className="shrink-0" /><span className="truncate">{filterLabel(f)}</span>
+        </span>
+      )}
+      {params && (
+        <span className="inline-flex min-w-0 max-w-full items-center gap-1 border border-primary/40 px-1 text-primary" title={params}>
+          <SlidersHorizontal size={9} className="shrink-0" /><span className="truncate">{params}</span>
+        </span>
+      )}
+      {stops && (
+        <span className="inline-flex min-w-0 max-w-full items-center gap-1 border border-primary/40 px-1 text-primary">
+          <Target size={9} className="shrink-0" /><span className="truncate">{stops}</span>
+        </span>
+      )}
+      {plain && <span className="shrink-0 border px-1">{tuned ? "ค่าที่ตั้งไว้" : "ไม่กรอง"}</span>}
+      {!plain && !f && showFilter && <span className="shrink-0 border px-1">ไม่กรอง</span>}
+    </>
+  );
+}
+
+function Line({ e, rank, showTf, showCoin, showSetup, showFilter, tuned, labelOf, act }: {
+  e: Entry; rank: number; showTf: boolean; showCoin: boolean;
+  /** The run has more than one setup per strategy (filters, parameter sets, stop sets) */
+  showSetup: boolean; showFilter: boolean; tuned: boolean; labelOf: SetupLabel; act: RowActions;
+}) {
   const def = getIndicator(e.s);
   const r = e.row;
-  const delta = e.f && e.base !== null ? e.ret - e.base : null;
-  const saved = !!e.dsKey && act.isSaved(e.s, e.f, e.dsKey);
+  const plain = !e.f && !e.p && !e.x;
+  const delta = !plain && e.base !== null ? e.ret - e.base : null;
+  const saved = !!e.ref && act.isSaved(e.ref);
+  const text = showSetup ? labelOf(e, e.labelKey) : { params: "", stops: "" };
   const body = (
     <>
       <span className={cn("w-5 shrink-0 self-start pt-0.5 text-center text-[11px] tabular-nums", rank <= 3 ? "font-bold" : "text-muted-foreground")}>{rank}</span>
@@ -96,17 +153,14 @@ function Line({ e, rank, showTf, showCoin, showFilter, act }: { e: Entry; rank: 
           {showTf && <span className="shrink-0 bg-muted px-1 text-[10px] font-medium tabular-nums">{e.tf}</span>}
           {showCoin && e.coin && <span className="shrink-0 text-[10px] font-medium text-muted-foreground">{e.coin}</span>}
         </span>
-        {showFilter && (
-          <span className="flex min-w-0 flex-wrap items-center gap-x-2 text-[10px] tabular-nums text-muted-foreground">
-            {e.f ? (
-              <span className="inline-flex min-w-0 max-w-full items-center gap-1 border border-primary/40 px-1 text-primary">
-                <Funnel size={9} className="shrink-0" /><span className="truncate">{filterLabel(e.f)}</span>
-              </span>
-            ) : (
-              <span className="shrink-0 border px-1">ไม่กรอง</span>
-            )}
-            {delta !== null && <span className={cn("shrink-0", toneClass(delta))}>{fmtPct(delta, 1)} จากไม่กรอง</span>}
+        {showSetup && (
+          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] tabular-nums text-muted-foreground">
+            <SetupChips f={e.f} params={text.params} stops={text.stops} showFilter={showFilter} tuned={tuned} />
+            {delta !== null && <span className={cn("shrink-0", toneClass(delta))}>{fmtPct(delta, 1)} {tuned ? "จากค่าที่ตั้งไว้" : "จากไม่กรอง"}</span>}
           </span>
+        )}
+        {e.train !== null && e.test !== null && (
+          <span className="block text-[10px] tabular-nums text-muted-foreground"><PartsNote train={e.train} test={e.test} /></span>
         )}
         <span className="flex flex-wrap gap-x-2 text-[10px] tabular-nums text-muted-foreground">
           {!r && (
@@ -125,17 +179,17 @@ function Line({ e, rank, showTf, showCoin, showFilter, act }: { e: Entry; rank: 
       <span className={cn("w-16 shrink-0 text-right text-xs font-bold tabular-nums", toneClass(e.ret))}>{fmtPct(e.ret, 1)}</span>
     </>
   );
-  if (!e.dsKey) return <li className="flex items-center gap-2.5 px-3 py-2">{body}</li>;
-  const key = e.dsKey;
+  if (!e.ref) return <li className="flex items-center gap-2.5 px-3 py-2">{body}</li>;
+  const ref = e.ref;
   return (
     <li className="flex items-stretch">
-      <button type="button" onClick={() => act.onOpen(e.s, e.f, key)} title="ดูกราฟ จุดเข้า-ออก และสรุปของผลนี้"
+      <button type="button" onClick={() => act.onOpen(ref)} title="ดูกราฟ จุดเข้า-ออก และสรุปของผลนี้"
         aria-label={`ดูกราฟของ ${nameOf(e.s)} ${e.coin} ${e.tf}`}
         className="flex min-w-0 flex-1 items-center gap-2.5 py-2 pl-3 pr-1 text-left hover:bg-muted/40">
         {body}
         <ChartLine size={14} className="shrink-0 text-muted-foreground" />
       </button>
-      <button type="button" disabled={act.busy} onClick={() => act.onSave(e.s, e.f, key)} aria-pressed={saved}
+      <button type="button" disabled={act.busy} onClick={() => act.onSave(ref)} aria-pressed={saved}
         title={saved ? "บันทึกไว้แล้ว — กดเพื่อบันทึกผลล่าสุดทับ" : "บันทึกผลนี้ไปที่ “ที่บันทึกไว้”"}
         aria-label={`${saved ? "บันทึกแล้ว" : "บันทึก"} ${nameOf(e.s)} ${e.coin} ${e.tf}`}
         className={cn("grid w-10 shrink-0 place-items-center border-l hover:bg-muted/40 disabled:opacity-40", saved ? "text-primary" : "text-muted-foreground hover:text-foreground")}>
@@ -148,14 +202,15 @@ function Line({ e, rank, showTf, showCoin, showFilter, act }: { e: Entry; rank: 
 /**
  * The ranking: every tested strategy, best first. One dataset → a plain ranking (what the chart page's ranking tab showed);
  * several → every timeframe in one list or one list per timeframe, each coin on its own or averaged over the coins.
- * With trend filters: the best setup of each strategy, or every strategy × filter pair.
+ * With trend filters, parameter sets or stop sets: the best setup of each strategy, or every setup that ran.
  */
-export function TopList({ sum, act }: { sum: LabSummary; act: RowActions }) {
+export function TopList({ sum, act, labelOf }: { sum: LabSummary; act: RowActions; labelOf: SetupLabel }) {
   const [tfMode, setTfMode] = useState<TfMode>("all");
   const [coinMode, setCoinMode] = useState<CoinMode>("each");
-  // One strategy tested with filters = "which filter suits it" → list every pair straight away
+  // One strategy tested with several setups = "which one suits it" → list every one straight away
   const [setup, setSetup] = useState<SetupMode>(sum.perStrategy.length === 1 ? "pairs" : "best");
-  const [sort, setSort] = useState<SortKey>("return");
+  // Settings are chosen on the first part of the data — the list starts in that order, the check part beside it
+  const [sort, setSort] = useState<SortKey>(sum.parts ? "train" : "return");
   const [limit, setLimit] = useState(PAGE);
   const [more, setMore] = useState<Record<string, number>>({});
 
@@ -163,10 +218,12 @@ export function TopList({ sum, act }: { sum: LabSummary; act: RowActions }) {
   const multiCoin = useMemo(() => new Set(sum.done.map(coinOf)).size > 1, [sum.done]);
   const multiTf = tfs.length > 1;
   const hasFilters = sum.filters.length > 0;
+  const tuned = sum.tune.length > 0 || sum.stops.length > 0;
+  const hasSetups = hasFilters || tuned;
   const pairCount = useMemo(() => sum.done.reduce((n, d) => n + (sum.rowsIn.get(d.key)?.length ?? 0), 0), [sum]);
   const mode: CoinMode = multiCoin ? coinMode : "each";
   const tfView: TfMode = multiTf ? tfMode : "all";
-  const pairs = hasFilters && mode === "each" && setup === "pairs";
+  const pairs = hasSetups && mode === "each" && setup === "pairs";
 
   const entries = useMemo(() => {
     const out: Entry[] = [];
@@ -174,8 +231,9 @@ export function TopList({ sum, act }: { sum: LabSummary; act: RowActions }) {
       for (const d of sum.done) {
         for (const r of (pairs ? sum.rowsIn : sum.bestIn).get(d.key) ?? []) {
           out.push({
-            id: `${r.s}|${d.key}|${r.f}`, s: r.s, f: r.f, tf: tfOf(d), ret: r.ret, trades: r.n, win: r.win, pf: r.pf, dd: r.dd, sharpe: r.sharpe,
-            dsKey: d.key, coin: coinOf(d), row: r, base: r.f ? sum.byKey.get(rowKey(r.s, d.key, null))?.ret ?? null : null,
+            id: rowKey(r.s, d.key, r.f, r.p, r.x), s: r.s, f: r.f, p: r.p ?? 0, x: r.x ?? 0, tf: tfOf(d),
+            ret: r.ret, train: r.a?.ret ?? null, test: r.b?.ret ?? null, trades: r.n, win: r.win, pf: r.pf, dd: r.dd, sharpe: r.sharpe,
+            ref: refOf(r, d.key), labelKey: d.key, coin: coinOf(d), row: r, base: isBase(r) ? null : sum.byKey.get(baseKey(r.s, d.key))?.ret ?? null,
             n: 1, profitable: r.ret > 0 ? 1 : 0, worst: null,
           });
         }
@@ -186,16 +244,19 @@ export function TopList({ sum, act }: { sum: LabSummary; act: RowActions }) {
         const sets = sum.done.filter((d) => tfOf(d) === tf);
         for (const st of sum.perStrategy) {
           const got = sets
-            .map((d) => ({ d, r: sum.byKey.get(rowKey(st.s, d.key, st.f)) ?? sum.byKey.get(rowKey(st.s, d.key, null)) }))
+            .map((d) => ({ d, r: sum.byKey.get(rowKey(st.s, d.key, st.f, st.p, st.x)) ?? sum.byKey.get(baseKey(st.s, d.key)) }))
             .filter((x): x is { d: LabDatasetState; r: LabRow } => !!x.r);
           if (!got.length) continue;
           const avg = (f: (r: LabRow) => number) => got.reduce((a, x) => a + f(x.r), 0) / got.length;
           const finite = got.filter((x) => Number.isFinite(x.r.pf));
           const worst = got.reduce((a, x) => (x.r.ret < a.r.ret ? x : a));
+          const split = got.every((x) => x.r.a && x.r.b);
           out.push({
-            id: `${st.s}|${tf}`, s: st.s, f: st.f, tf, ret: avg((r) => r.ret), trades: Math.round(avg((r) => r.n)), win: avg((r) => r.win),
+            id: `${st.s}|${tf}`, s: st.s, f: st.f, p: st.p, x: st.x, tf, ret: avg((r) => r.ret),
+            train: split ? avg((r) => r.a!.ret) : null, test: split ? avg((r) => r.b!.ret) : null,
+            trades: Math.round(avg((r) => r.n)), win: avg((r) => r.win),
             pf: finite.length ? finite.reduce((a, x) => a + x.r.pf, 0) / finite.length : Infinity, dd: avg((r) => r.dd), sharpe: avg((r) => r.sharpe),
-            dsKey: null, coin: "", row: null, base: null,
+            ref: null, labelKey: got[0].d.key, coin: "", row: null, base: null,
             n: got.length, profitable: got.filter((x) => x.r.ret > 0).length, worst: { coin: coinOf(worst.d), ret: worst.r.ret },
           });
         }
@@ -210,7 +271,7 @@ export function TopList({ sum, act }: { sum: LabSummary; act: RowActions }) {
   return (
     <section className="space-y-3">
       <div className="space-y-2 border bg-card p-3">
-        {(multiTf || multiCoin || hasFilters) && (
+        {(multiTf || multiCoin || hasSetups) && (
           <div className="grid gap-2 sm:grid-cols-2">
             {multiTf && (
               <Segmented<TfMode> size="sm" aria-label="Timeframe" value={tfMode} onChange={(v) => { setTfMode(v); reset(); }}
@@ -220,9 +281,9 @@ export function TopList({ sum, act }: { sum: LabSummary; act: RowActions }) {
               <Segmented<CoinMode> size="sm" aria-label="เหรียญ" value={coinMode} onChange={(v) => { setCoinMode(v); reset(); }}
                 options={[{ value: "each", label: "แยกแต่ละเหรียญ" }, { value: "avg", label: "เฉลี่ยทุกเหรียญ" }]} />
             )}
-            {hasFilters && mode === "each" && (
+            {hasSetups && mode === "each" && (
               <Segmented<SetupMode> size="sm" aria-label="การตั้งค่าที่แสดง" value={setup} onChange={(v) => { setSetup(v); reset(); }}
-                options={[{ value: "best", label: "ดีสุดต่อกลยุทธ์" }, { value: "pairs", label: `ทุกคู่ ${pairCount.toLocaleString()}` }]} />
+                options={[{ value: "best", label: "ดีสุดต่อกลยุทธ์" }, { value: "pairs", label: `${tuned ? "ทุกแบบ" : "ทุกคู่"} ${pairCount.toLocaleString()}` }]} />
             )}
           </div>
         )}
@@ -231,13 +292,13 @@ export function TopList({ sum, act }: { sum: LabSummary; act: RowActions }) {
             {mode === "avg"
               ? "1 แถว = กลยุทธ์ 1 ตัวใน timeframe นั้น เฉลี่ยทุกเหรียญที่ทดสอบ"
               : pairs
-                ? "1 แถว = กลยุทธ์ + ตัวกรอง 1 คู่ (รวมแบบไม่กรอง) บนชุดข้อมูลเดียว"
-                : `1 แถว = กลยุทธ์ 1 ตัวบนชุดข้อมูลเดียว${hasFilters ? " ด้วยการตั้งค่าที่กำไรสูงสุด (กรองหรือไม่กรอง)" : ""}`}
+                ? tuned ? "1 แถว = กลยุทธ์กับการตั้งค่า 1 แบบ (ชุดค่า · SL/TP · ตัวกรอง) บนชุดข้อมูลเดียว" : "1 แถว = กลยุทธ์ + ตัวกรอง 1 คู่ (รวมแบบไม่กรอง) บนชุดข้อมูลเดียว"
+                : `1 แถว = กลยุทธ์ 1 ตัวบนชุดข้อมูลเดียว${tuned ? " ด้วยการตั้งค่าที่ดีที่สุดในช่วงหาค่า" : hasFilters ? " ด้วยการตั้งค่าที่กำไรสูงสุด (กรองหรือไม่กรอง)" : ""}`}
             {mode === "each" && <> · แตะแถวเพื่อดูกราฟ + สรุป · <BookmarkSimple size={11} className="inline align-[-2px]" /> บันทึกผลนั้น</>}
           </p>
           <select value={sort} onChange={(e) => { setSort(e.target.value as SortKey); reset(); }} aria-label="เรียงตาม"
             className="h-8 shrink-0 border bg-background px-2 text-[11px] outline-none focus:border-ring">
-            {SORTS.map((s) => <option key={s.value} value={s.value}>เรียงตาม: {s.label}</option>)}
+            {SORTS.filter((s) => !s.parts || sum.parts).map((s) => <option key={s.value} value={s.value}>เรียงตาม: {s.label}</option>)}
           </select>
         </div>
       </div>
@@ -245,7 +306,7 @@ export function TopList({ sum, act }: { sum: LabSummary; act: RowActions }) {
       {tfView === "all" ? (
         <div className="border bg-card">
           <ol className="divide-y">
-            {entries.slice(0, limit).map((e, i) => <Line key={e.id} e={e} rank={i + 1} showTf={multiTf} showCoin={multiCoin} showFilter={hasFilters} act={act} />)}
+            {entries.slice(0, limit).map((e, i) => <Line key={e.id} e={e} rank={i + 1} showTf={multiTf} showCoin={multiCoin} showSetup={hasSetups} showFilter={hasFilters} tuned={tuned} labelOf={labelOf} act={act} />)}
           </ol>
           {entries.length > limit && (
             <button type="button" onClick={() => setLimit((n) => n + PAGE)} className="h-10 w-full border-t text-[11px] text-muted-foreground hover:text-foreground">
@@ -266,7 +327,7 @@ export function TopList({ sum, act }: { sum: LabSummary; act: RowActions }) {
                   {top !== null && <span className={cn("ml-auto font-semibold tabular-nums", toneClass(top))}>สูงสุด {fmtPct(top, 1)}</span>}
                 </p>
                 <ol className="divide-y">
-                  {list.slice(0, shown).map((e, i) => <Line key={e.id} e={e} rank={i + 1} showTf={false} showCoin={multiCoin} showFilter={hasFilters} act={act} />)}
+                  {list.slice(0, shown).map((e, i) => <Line key={e.id} e={e} rank={i + 1} showTf={false} showCoin={multiCoin} showSetup={hasSetups} showFilter={hasFilters} tuned={tuned} labelOf={labelOf} act={act} />)}
                 </ol>
                 {list.length > shown && (
                   <button type="button" onClick={() => setMore((m) => ({ ...m, [tf]: shown + SECTION }))} className="h-9 w-full border-t text-[11px] text-muted-foreground hover:text-foreground">

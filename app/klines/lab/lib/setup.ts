@@ -8,13 +8,29 @@ import type { BacktestConfig, HtfInterval, IndicatorDef, Params } from "@/lib/en
 import { makeSaved, putSaved, setupKey, type OpenSetup, type SavedData, type SavedStrategy } from "@/lib/saved/strategies";
 import { loadBacktest, type BacktestSetup, type LoadedBacktest } from "../../lib/backtest-load";
 import { datasetLabel } from "./plan";
-import type { LabDatasetState, LabRun } from "./store";
+import type { LabDatasetState, LabRow, LabRun } from "./store";
+import { paramDiff, stopText } from "./tune";
 
-/** Which backtest of a run: strategy id, filter ("id@tf", null = unfiltered) and dataset key */
+/** Which backtest of a run: strategy id, filter ("id@tf", null = unfiltered), dataset key — and the parameter / stop set it ran with */
 export interface RowRef {
   s: string;
   f: string | null;
   key: string;
+  /** Index into `run.variants[s]` (missing / 0 = the settings as they were) */
+  p?: number;
+  /** Index into the dataset's `stops` (missing / 0 = the trade settings as they were) */
+  x?: number;
+}
+
+export const refOf = (r: Pick<LabRow, "s" | "f" | "p" | "x">, key: string): RowRef => ({ s: r.s, f: r.f, key, ...(r.p ? { p: r.p } : {}), ...(r.x ? { x: r.x } : {}) });
+
+/** What a row ran with besides its filter, in words ("" = as it was set) — for the lists of a run that looks for settings */
+export function setupText(run: LabRun, r: Pick<LabRow, "s" | "p" | "x">, datasetKey: string | null): { params: string; stops: string } {
+  const stop = r.x ? (run.datasets.find((d) => d.key === datasetKey) ?? run.datasets.find((d) => d.stops))?.stops?.[r.x] : undefined;
+  return {
+    params: r.p ? paramDiff(r.s, run.variants?.[r.s]?.[0] ?? run.params[r.s], run.variants?.[r.s]?.[r.p]) : "",
+    stops: stop ? stopText(stop) : "",
+  };
 }
 
 export interface RowSetup {
@@ -39,10 +55,12 @@ export function rowSetup(run: LabRun, ref: RowRef): RowSetup | null {
   const def = getIndicator(ref.s);
   if (!dataset || !def) return null;
   const [fid, ftf] = (ref.f ?? "").split("@");
-  const params = normalizeParams(def, run.params[ref.s]);
+  const params = normalizeParams(def, (ref.p ? run.variants?.[ref.s]?.[ref.p] : undefined) ?? run.params[ref.s]);
+  const stop = ref.x ? dataset.stops?.[ref.x] : undefined;
+  const traded: BacktestConfig = stop ? { ...run.config, stopLoss: stop.sl, takeProfit: stop.tp } : run.config;
   const config: BacktestConfig = ref.f
-    ? { ...run.config, htf: { enabled: true, interval: ftf as HtfInterval, indicator: fid, params: { [fid]: run.params[fid] ?? {} } } }
-    : run.config;
+    ? { ...traded, htf: { enabled: true, interval: ftf as HtfInterval, indicator: fid, params: { [fid]: run.params[fid] ?? {} } } }
+    : traded;
   const toNow = run.window?.toNow ?? false;
   const data: SavedData = dataset.file ? { kind: "csv", file: dataset.file } : { kind: "range", start: dataset.start, end: dataset.end, toNow };
   const symbol = dataset.symbol || dataset.key.replace(/\.csv$/, "");

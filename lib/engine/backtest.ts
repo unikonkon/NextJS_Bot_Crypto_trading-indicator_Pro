@@ -10,6 +10,7 @@ import type {
   FillMode,
   HtfFilter,
   HtfReport,
+  PartStats,
   Side,
   SideStats,
   StopRule,
@@ -413,6 +414,43 @@ function computeStats(bars: Bars, book: Book, start: number, signals: number[], 
     openSide,
     lastSignal,
   };
+}
+
+/** Fewest evaluated bars on each side of a split for its two parts to mean anything */
+const MIN_PART_BARS = 30;
+
+/**
+ * One backtest read as two periods: the bars before `splitAt` and the bars from it on. Nothing is run again —
+ * the return of each part comes from the mark-to-market equity curve (a position open across the split counts
+ * in both, each with its own share), trades belong to the part they were closed in.
+ * Returns undefined when one of the parts would be too short.
+ */
+export function splitStats(bars: Bars, r: BacktestResult, splitAt: number): BacktestSummary["parts"] {
+  const n = bars.length;
+  const start = r.startIndex;
+  const split = Math.floor(splitAt);
+  if (!(split - start >= MIN_PART_BARS && n - split >= MIN_PART_BARS)) return undefined;
+  const eq = (i: number) => 1 + r.equityCurve[i] / 100;
+  const part = (from: number, to: number, base: number): PartStats => {
+    // `base` = equity when the part begins; bars from..to-1 belong to it
+    let peak = base;
+    let dd = 0;
+    for (let i = from; i < to; i++) {
+      const e = eq(i);
+      if (e > peak) peak = e;
+      if (peak > 0) dd = Math.max(dd, ((peak - e) / peak) * 100);
+    }
+    const trades = r.trades.filter((t) => t.exitIdx >= from && t.exitIdx < to);
+    const first = bars.close[Math.max(start, from - 1)];
+    return {
+      ret: base > 0 ? (eq(to - 1) / base - 1) * 100 : 0,
+      n: trades.length,
+      win: trades.length ? (trades.filter((t) => t.pnlPct > 0).length / trades.length) * 100 : 0,
+      dd,
+      hold: first > 0 ? ((bars.close[to - 1] - first) / first) * 100 : 0,
+    };
+  };
+  return { a: part(start, split, 1), b: part(split, n, eq(split - 1)) };
 }
 
 export function toSummary(r: BacktestResult, points = 48): BacktestSummary {

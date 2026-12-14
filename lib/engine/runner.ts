@@ -1,4 +1,4 @@
-import { runBacktest, runExposure, toSummary } from "./backtest";
+import { runBacktest, runExposure, splitStats, toSummary } from "./backtest";
 import { normalizeHtf } from "./htf";
 import { ComputeCache, engineOf, getIndicator, normalizeParams, planRun } from "./registry";
 import type { BacktestConfig, BacktestResult, BacktestSummary, FillMode, Params } from "./types";
@@ -11,6 +11,8 @@ export interface RunJob {
   full: boolean;
   /** Evaluate only the last N bars (warm-up comes from the bars before). Omit = whole dataset. */
   evalBars?: number;
+  /** Summaries only: also report the bars before this index and the bars from it on separately (`parts`) */
+  splitAt?: number;
 }
 
 export type JobOutput = BacktestResult | BacktestSummary;
@@ -46,5 +48,8 @@ export function runJob(cache: ComputeCache, job: RunJob): JobOutput {
       startIndex: ctx.startIndex, fill, reasons, warmupBars: warmup, ...filter,
     });
   }
-  return job.full ? result : toSummary(result);
+  if (job.full) return result;
+  const summary = toSummary(result);
+  if (job.splitAt !== undefined) summary.parts = splitStats(bars, result, job.splitAt);
+  return summary;
 }

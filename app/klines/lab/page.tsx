@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * Test lab: one plan — coins × timeframes × period (or CSV files) × strategies × trend filters — run in one go.
+ * Test lab: one plan — coins × timeframes × period (or CSV files) × strategies × trend filters, and optionally the
+ * parameter sets and Stop Loss / Take Profit sets to try on them — run in one go.
  * Runs are stored in the local database: they can be stopped, continued later and viewed again.
  */
 import Link from "next/link";
@@ -9,7 +10,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   BookmarkSimple, CaretDown, ChartLine, Check, CircleNotch, Clock, ClockCounterClockwise, Database, FileCsv, Funnel, GearSix,
-  Lightning, ListBullets, Play, Plus, Stop, Trash, Warning, X,
+  Lightning, ListBullets, Play, Plus, SlidersHorizontal, Stop, Target, Trash, Warning, X,
 } from "@phosphor-icons/react";
 import type { CsvFileInfo } from "@/app/api/dataShowUI/route";
 import { PageHeader } from "@/components/page-header";
@@ -27,7 +28,7 @@ import {
 import { listSaved, onSavedChange, requestOpenSetup, setupKey } from "@/lib/saved/strategies";
 import { INTERVAL_MINUTES, type Interval } from "@/lib/types/kline";
 import { setupId } from "../lib/backtest-load";
-import { fmtDate, fmtDays } from "../lib/format";
+import { fmtDate, fmtDays, fmtPct } from "../lib/format";
 import { KEEP_BARS_KEY, listStoredBars, MAX_STORED_BARS, type StoredBarsMeta } from "../lib/kline-store";
 import { SYMBOL_CATEGORIES } from "../lib/symbols";
 import { useLocalState } from "../lib/use-local-state";
@@ -37,13 +38,14 @@ import { IndicatorPicker } from "../ui/indicator-picker";
 import { inScope, type RankScope } from "../lib/scope";
 import { SymbolPicker } from "../ui/symbol-picker";
 import {
-  baseOf, datasetLabel, DEFAULT_PLAN, estimateSeconds, LAB_MAX_BARS, LAB_TFS, PERIODS, PLAN_KEY, readSpeed, sizeOf, takeLabRun, usesStore, workOf,
+  baseOf, datasetLabel, DEFAULT_PLAN, estimateSeconds, LAB_MAX_BARS, LAB_MAX_SET_RUNS, LAB_TFS, NO_TUNING, PERIODS, PLAN_KEY, readSpeed, sizeOf, takeLabRun, usesStore, workOf,
   type LabPlan, type LabSpeed,
 } from "./lib/plan";
 import { summarize } from "./lib/results";
-import { rowSetup, saveRow, type RowRef } from "./lib/setup";
-import { forgetLabRun, getLabServerState, getLabState, resumeLabRun, startLabRun, stopLabRun, subscribeLab, type LabProgress } from "./lib/runner";
+import { rowSetup, saveRow, setupText, type RowRef } from "./lib/setup";
+import { forgetLabRun, getLabServerState, getLabState, resumeLabRun, shapeOfRun, startLabRun, stopLabRun, subscribeLab, type LabProgress } from "./lib/runner";
 import { deleteRun, getDatasetRows, getRows, listRuns, type LabRow, type LabRun } from "./lib/store";
+import { STOP_KINDS, stopCount, stopGrid, TUNE_DEPTHS, TUNE_SPLIT, tunePlan, usesStops, type TuneDepth } from "./lib/tune";
 import { Chip, filterLabel, fmtCompact, fmtDur, Label, nameOf, Step } from "./ui/parts";
 import { ResultsView } from "./ui/results";
 
@@ -99,7 +101,7 @@ function progressOf(run: LabRun, progress: LabProgress | null, speed: LabSpeed) 
   let left = 0;
   run.datasets.forEach((d, i) => {
     const load = d.file ? 0 : d.bars / speed.load;
-    const work = workOf(d.bars, run.strategies.length, d.pairs.length) / speed.work;
+    const work = workOf(d.bars, shapeOfRun(run), d.pairs.length) / speed.work;
     total += load + work;
     if (d.status !== "pending") return;
     if (progress && i === progress.index) {
@@ -168,9 +170,24 @@ export default function LabPage() {
   const params = useMemo(() => ({ ...paramsById, ...(plan.override?.params ?? {}) }), [paramsById, plan.override]);
   const config = plan.override?.config ?? chartConfig;
   const size = useMemo(
-    () => sizeOf(plan, { now, favorites, params, csvFiles, stored: local.stored, keep: keepOn }),
-    [plan, now, favorites, params, csvFiles, local.stored, keepOn],
+    () => sizeOf(plan, { now, favorites, params, csvFiles, stored: local.stored, keep: keepOn, config }),
+    [plan, now, favorites, params, csvFiles, local.stored, keepOn, config],
   );
+  // Step 4: the parameter sets every strategy is tried with
+  const tuning = useMemo(() => (plan.tuneOn
+    ? size.strategies.flatMap((id) => {
+        const def = getIndicator(id);
+        return def ? [{ id, ...tunePlan(def, normalizeParams(def, params[id]), plan.tuneDepth) }] : [];
+      })
+    : []), [plan.tuneOn, plan.tuneDepth, size.strategies, params]);
+  const tuneSets = tuning.reduce((n, t) => n + t.variants.length, 0);
+  const untuned = tuning.filter((t) => t.variants.length < 2).length;
+  // Step 5: Stop Loss / Take Profit sets, and the strategies they apply to (the others manage their own exits)
+  const stopOn = plan.stopsOn && plan.stopKinds.length > 0;
+  const stopSetCount = stopOn ? stopCount(plan.stopKinds, plan.stopDepth, config) : 1;
+  const stopStrategies = useMemo(() => size.strategies.filter((id) => usesStops(id, params[id])), [size.strategies, params]);
+  const grid = stopGrid(plan.stopDepth);
+  const tooBig = size.setRuns > LAB_MAX_SET_RUNS;
   // Re-read after each dataset: the run measures the speeds as it goes
   const speed = useMemo<LabSpeed>(() => (mounted && finishedCount >= 0 ? readSpeed() : { load: 15000, work: 12e6 }), [mounted, finishedCount]);
   const scopes: RankScope[] = ["all", "fav", ...sourcesInUse(), ...categoriesInUse()];
@@ -196,7 +213,7 @@ export default function LabPage() {
     }, 0);
   }, [plan.filterOn, plan.filters, plan.htfTfs, size.sets]);
   const level = size.runs > 100_000 ? "ใหญ่มาก" : size.runs > 20_000 ? "ใหญ่" : size.runs > 2_000 ? "กลาง" : "เล็ก";
-  const ready = size.sets.length > 0 && size.strategies.length > 0;
+  const ready = size.sets.length > 0 && size.strategies.length > 0 && !tooBig;
   const missing = [
     !size.sets.length && (files ? "ไฟล์" : !plan.coins.length ? "เหรียญ" : !plan.tfs.length ? "timeframe" : "ระยะเวลา"),
     !size.strategies.length && "กลยุทธ์",
@@ -205,12 +222,14 @@ export default function LabPage() {
   const chartTf: Interval = LAB_TFS.includes(chartInterval) ? chartInterval : "1h";
   const chartLabel = `${baseOf(chartSymbol)} ${chartTf}`;
   const presets: { label: string; hint: string; plan: Partial<LabPlan> }[] = [
-    { label: "จัดอันดับทุกกลยุทธ์บนกราฟนี้", hint: `${chartLabel} · ${scopeCount("all")} กลยุทธ์`, plan: { source: "binance", coins: [chartSymbol], tfs: [chartTf], pick: "scope", scope: "all", filterOn: false } },
-    { label: "หาตัวกรองให้กลยุทธ์บนกราฟ", hint: `${chartName} · ${chartLabel} × ตัวกรองแนะนำ`, plan: { source: "binance", coins: [chartSymbol], tfs: [chartTf], pick: "custom", ids: [chartStrategy], filterOn: true, filters: REC_FILTERS, htfTfs: ["1d", "3d", "1w"] } },
-    { label: "หา timeframe ของกลยุทธ์บนกราฟ", hint: `${chartName} × 7 TF`, plan: { source: "binance", coins: [chartSymbol], tfs: ["5m", "15m", "30m", "1h", "2h", "4h", "1d"], pick: "custom", ids: [chartStrategy], filterOn: false } },
-    { label: "จัดอันดับทุกกลยุทธ์ 3 TF", hint: `${baseOf(chartSymbol)} · 5m · 15m · 1h`, plan: { source: "binance", coins: [chartSymbol], tfs: ["5m", "15m", "1h"], pick: "scope", scope: "all", filterOn: false } },
-    { label: "กลยุทธ์บนกราฟ × หลายเหรียญ", hint: "Top 10 × 1h · 4h", plan: { source: "binance", coins: TOP.slice(0, 10), tfs: ["1h", "4h"], pick: "custom", ids: [chartStrategy], filterOn: false } },
-    { label: "จัดเต็ม + ตัวกรอง", hint: "Top 5 × 3 TF × 2 ปี", plan: { source: "binance", coins: TOP.slice(0, 5), tfs: ["15m", "1h", "4h"], period: "2y", pick: "scope", scope: "all", filterOn: true, filters: REC_FILTERS, htfTfs: ["1d", "3d", "1w"] } },
+    { label: "จัดอันดับทุกกลยุทธ์บนกราฟนี้", hint: `${chartLabel} · ${scopeCount("all")} กลยุทธ์`, plan: { source: "binance", coins: [chartSymbol], tfs: [chartTf], pick: "scope", scope: "all", filterOn: false, ...NO_TUNING } },
+    { label: "หาตัวกรองให้กลยุทธ์บนกราฟ", hint: `${chartName} · ${chartLabel} × ตัวกรองแนะนำ`, plan: { source: "binance", coins: [chartSymbol], tfs: [chartTf], pick: "custom", ids: [chartStrategy], filterOn: true, filters: REC_FILTERS, htfTfs: ["1d", "3d", "1w"], ...NO_TUNING } },
+    { label: "หาค่าพารามิเตอร์ของกลยุทธ์บนกราฟ", hint: `${chartName} · ${chartLabel} × ชุดค่ารอบที่ตั้งไว้`, plan: { source: "binance", coins: [chartSymbol], tfs: [chartTf], pick: "custom", ids: [chartStrategy], filterOn: false, tuneOn: true, stopsOn: false } },
+    { label: "หา SL / TP ของกลยุทธ์บนกราฟ", hint: `${chartName} · ${chartLabel} × ชุด SL / TP`, plan: { source: "binance", coins: [chartSymbol], tfs: [chartTf], pick: "custom", ids: [chartStrategy], filterOn: false, tuneOn: false, stopsOn: true } },
+    { label: "หา timeframe ของกลยุทธ์บนกราฟ", hint: `${chartName} × 7 TF`, plan: { source: "binance", coins: [chartSymbol], tfs: ["5m", "15m", "30m", "1h", "2h", "4h", "1d"], pick: "custom", ids: [chartStrategy], filterOn: false, ...NO_TUNING } },
+    { label: "จัดอันดับทุกกลยุทธ์ 3 TF", hint: `${baseOf(chartSymbol)} · 5m · 15m · 1h`, plan: { source: "binance", coins: [chartSymbol], tfs: ["5m", "15m", "1h"], pick: "scope", scope: "all", filterOn: false, ...NO_TUNING } },
+    { label: "กลยุทธ์บนกราฟ × หลายเหรียญ", hint: "Top 10 × 1h · 4h", plan: { source: "binance", coins: TOP.slice(0, 10), tfs: ["1h", "4h"], pick: "custom", ids: [chartStrategy], filterOn: false, ...NO_TUNING } },
+    { label: "จัดเต็ม + ตัวกรอง", hint: "Top 5 × 3 TF × 2 ปี", plan: { source: "binance", coins: TOP.slice(0, 5), tfs: ["15m", "1h", "4h"], period: "2y", pick: "scope", scope: "all", filterOn: true, filters: REC_FILTERS, htfTfs: ["1d", "3d", "1w"], ...NO_TUNING } },
   ];
 
   // ─── Runs ─────────────────────────────────────────────────────────────────
@@ -312,8 +331,13 @@ export default function LabPage() {
   useEffect(() => () => saveCtrl.current?.abort(), []);
 
   const viewSetup = useMemo(() => (run && viewing ? rowSetup(run, viewing) : null), [run, viewing]);
-  const isSaved = useCallback((s: string, f: string | null, key: string) => {
-    const st = run ? rowSetup(run, { s, f, key }) : null;
+  /** The stored row of the backtest being viewed (its two parts, when the run looked for settings) */
+  const viewRow = useMemo(() => {
+    if (!viewing || !run || rows?.id !== run.id) return undefined;
+    return rows.map.get(viewing.key)?.find((r) => r.s === viewing.s && r.f === viewing.f && (r.p ?? 0) === (viewing.p ?? 0) && (r.x ?? 0) === (viewing.x ?? 0));
+  }, [viewing, run, rows]);
+  const isSaved = useCallback((ref: RowRef) => {
+    const st = run ? rowSetup(run, ref) : null;
     return !!st && savedKeys.has(st.savedKey);
   }, [run, savedKeys]);
 
@@ -636,10 +660,109 @@ export default function LabPage() {
             )}
           </Step>
 
+          <Step n={4} optional title="ลองค่าพารามิเตอร์" open={open === 4} onToggle={() => setOpen(open === 4 ? null : 4)}
+            summary={plan.tuneOn
+              ? <><b className="text-foreground">{tuneSets.toLocaleString()} ชุดค่า</b> ของ {tuning.length} กลยุทธ์ · ระดับ{TUNE_DEPTHS.find((d) => d.value === plan.tuneDepth)?.label} · เทียบกับค่าที่ตั้งไว้</>
+              : "ปิดอยู่ — ใช้ค่าที่ตั้งไว้ของแต่ละ indicator"}>
+            <label className="flex cursor-pointer items-start gap-3">
+              <Switch checked={plan.tuneOn} onChange={(tuneOn) => set({ tuneOn })} aria-label="ลองค่าพารามิเตอร์" />
+              <span className="text-[11px] leading-snug"><span className="flex items-center gap-1 font-medium"><SlidersHorizontal size={13} /> ลองชุดค่ารอบ ๆ ค่าที่ตั้งไว้ของทุกกลยุทธ์ในขั้น 2</span>
+                <span className="text-[10px] text-muted-foreground">ระบบเลือกค่าให้: ครึ่งหนึ่งถึงหนึ่งเท่าครึ่งของค่าที่ตั้งไว้ ไม่เกินช่วงที่ indicator อนุญาต · จำนวนรอบจะคูณขึ้นตามนี้</span></span>
+            </label>
+            {plan.tuneOn && (
+              <>
+                <div className="space-y-1.5">
+                  <Label>ความละเอียด <span className="text-muted-foreground">{plan.tuneDepth === "fast" ? "3" : plan.tuneDepth === "normal" ? "5" : "7"} ค่าต่อพารามิเตอร์</span></Label>
+                  <Segmented<TuneDepth> size="sm" value={plan.tuneDepth} onChange={(tuneDepth) => set({ tuneDepth })} options={TUNE_DEPTHS} aria-label="ความละเอียดของชุดค่า" />
+                </div>
+                {tuning.length > 0 ? (
+                  <ul className="max-h-64 divide-y overflow-y-auto border">
+                    {tuning.map((t) => (
+                      <li key={t.id} className="space-y-0.5 px-2.5 py-1.5">
+                        <p className="flex items-baseline gap-2 text-[11px]">
+                          <span className="min-w-0 flex-1 truncate font-medium">{nameOf(t.id)}</span>
+                          <span className="shrink-0 tabular-nums text-muted-foreground">
+                            {t.variants.length < 2 ? "ไม่มีค่าที่ปรับได้" : `${t.variants.length.toLocaleString()} ชุด${t.mode === "sample" ? ` (สุ่มจาก ${fmtCompact(t.combos)})` : ""}`}
+                          </span>
+                        </p>
+                        {t.tuned.slice(0, 4).map((x) => (
+                          <p key={x.key} className="truncate text-[10px] tabular-nums text-muted-foreground">{x.label}: {x.values.map((v) => (v === x.now ? `[${v}]` : v)).join(" · ")}</p>
+                        ))}
+                        {t.tuned.length > 4 && <p className="text-[10px] text-muted-foreground">+ อีก {t.tuned.length - 4} พารามิเตอร์</p>}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-[10px] text-warn">ยังไม่ได้เลือกกลยุทธ์ในขั้น 2</p>
+                )}
+                {untuned > 0 && <p className="text-[10px] text-muted-foreground">{untuned} กลยุทธ์ไม่มีพารามิเตอร์ที่เป็นตัวเลขให้ปรับ — รันด้วยค่าที่ตั้งไว้อย่างเดียว</p>}
+                <p className="border-l-2 border-primary/50 px-2 py-1 text-[10px] leading-snug text-muted-foreground">
+                  [ ] = ค่าที่ตั้งไว้ตอนนี้ (รันด้วยเสมอเพื่อใช้เทียบ) · สวิตช์และตัวเลือกแบบรายการคงตามที่ตั้งไว้ · ชุดที่ indicator บอกว่าใช้ไม่ได้ (เช่น เส้นเร็วยาวกว่าเส้นช้า) ถูกข้าม ·
+                  indicator ที่มีพารามิเตอร์มากจะลองทีละตัวก่อน แล้วสุ่มชุดผสมจนครบเพดาน
+                </p>
+              </>
+            )}
+          </Step>
+
+          <Step n={5} optional title="ลอง Stop Loss / Take Profit" open={open === 5} onToggle={() => setOpen(open === 5 ? null : 5)}
+            summary={stopOn
+              ? <><b className="text-foreground">{stopSetCount} ชุด</b> ({STOP_KINDS.filter((k) => plan.stopKinds.includes(k.value)).map((k) => k.label).join(" · ")}) กับ {stopStrategies.length}/{size.strategies.length} กลยุทธ์ · เทียบกับที่ตั้งไว้</>
+              : plan.stopsOn ? "เลือกแบบของ SL / TP อย่างน้อย 1 แบบ" : `ปิดอยู่ — ใช้ ${stopText("SL", config.stopLoss)} · ${stopText("TP", config.takeProfit)} ตามที่ตั้งไว้`}>
+            <label className="flex cursor-pointer items-start gap-3">
+              <Switch checked={plan.stopsOn} onChange={(stopsOn) => set({ stopsOn })} aria-label="ลอง Stop Loss / Take Profit" />
+              <span className="text-[11px] leading-snug"><span className="flex items-center gap-1 font-medium"><Target size={13} /> ลองทุกระยะ Stop Loss × ทุกเป้า Take Profit</span>
+                <span className="text-[10px] text-muted-foreground">ระยะคิดจากความผันผวนของราคา (ATR) จึงพอดีกับเหรียญและ timeframe นั้น · เป้ากำไรไม่ต่ำกว่าระยะ SL · จำนวนรอบจะคูณขึ้นตามนี้</span></span>
+            </label>
+            {plan.stopsOn && (
+              <>
+                <div className="space-y-1.5">
+                  <Label>แบบของ SL / TP <span className="text-muted-foreground">เลือกได้ทั้งสอง</span></Label>
+                  <div className="grid gap-1 sm:grid-cols-2">
+                    {STOP_KINDS.map((k) => {
+                      const on = plan.stopKinds.includes(k.value);
+                      return (
+                        <button key={k.value} type="button" role="checkbox" aria-checked={on} onClick={() => set({ stopKinds: toggle(plan.stopKinds, k.value) })}
+                          className={cn("flex items-start gap-2 border px-2.5 py-1.5 text-left", on ? "border-primary" : "hover:bg-muted/50")}>
+                          <span className={cn("mt-0.5 grid size-4 shrink-0 place-items-center rounded-[4px] border", on ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50")}>
+                            {on && <Check size={11} weight="bold" />}
+                          </span>
+                          <span className="min-w-0"><span className="block text-[11px] font-medium">{k.label}</span><span className="block text-[10px] leading-snug text-muted-foreground">{k.hint}</span></span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {plan.stopKinds.length === 0 && <p className="text-[10px] text-warn">เลือกอย่างน้อย 1 แบบ — ตอนนี้ขั้นนี้ยังไม่มีผล</p>}
+                </div>
+                <div className="space-y-1.5">
+                  <Label>ความละเอียด <span className="text-muted-foreground">{grid.sl.length * (grid.reward.length + 1)} ชุดต่อแบบ</span></Label>
+                  <Segmented<TuneDepth> size="sm" value={plan.stopDepth} onChange={(stopDepth) => set({ stopDepth })} options={TUNE_DEPTHS} aria-label="ความละเอียดของชุด SL / TP" />
+                  <p className="text-[10px] leading-snug tabular-nums text-muted-foreground">
+                    ระยะ SL: {grid.sl.join(" · ")} เท่าของ ATR × เป้า TP: ไม่ตั้ง · {grid.reward.join(" · ")} เท่าของระยะ SL
+                  </p>
+                </div>
+                {size.strategies.length > 0 && stopStrategies.length < size.strategies.length && (
+                  <p className={cn("text-[10px] leading-snug", stopStrategies.length === 0 ? "text-warn" : "text-muted-foreground")}>
+                    {size.strategies.length - stopStrategies.length} จาก {size.strategies.length} กลยุทธ์ “ออกเอง” (ใช้จุดออกของตัวเอง ไม่ใช้ SL / TP ของหน้ากราฟ) — ขั้นนี้ไม่มีผลกับกลยุทธ์นั้น
+                  </p>
+                )}
+                <p className="border-l-2 border-primary/50 px-2 py-1 text-[10px] leading-snug text-muted-foreground">
+                  แบบ % ใช้ค่ากลางของ ATR(14) เทียบราคาของชุดข้อมูลนั้น — 5m ได้ระยะแคบ 1d ได้ระยะกว้าง · SL / TP ที่ตั้งไว้ตอนนี้รันด้วยเสมอเพื่อใช้เทียบ ·
+                  Trailing Stop ค่าธรรมเนียม และทิศทาง คงตามที่ตั้งไว้ที่หน้ากราฟ
+                </p>
+              </>
+            )}
+          </Step>
+
+          {(plan.tuneOn || stopOn) && (
+            <p className="border-l-2 border-warn/60 px-2 py-1 text-[10px] leading-snug text-muted-foreground">
+              การหาค่าที่ดีที่สุดจากอดีตมักได้ค่าที่พอดีกับอดีตเกินไป — ทุกชุดข้อมูลจึงแบ่งเป็น <b className="text-foreground">{Math.round(TUNE_SPLIT * 100)}% แรกไว้หาค่า</b> และ <b className="text-foreground">{100 - Math.round(TUNE_SPLIT * 100)}% หลังไว้ตรวจ</b> ผลแสดงทั้งสองช่วง
+            </p>
+          )}
+
           {/* Run bar — on phones it floats just above the menu and follows it as the menu shrinks */}
           <div className="fixed inset-x-3 bottom-[var(--dock-top)] z-20 rounded-xl border bg-background/95 px-3 py-2.5 shadow-lg backdrop-blur transition-[bottom] duration-200 motion-reduce:transition-none lg:sticky lg:inset-x-auto lg:bottom-0 lg:z-10 lg:bg-card lg:p-3 lg:shadow-none">
             <p className="text-[11px] leading-snug tabular-nums">
-              {size.sets.length} ชุดข้อมูล × {size.strategies.length} กลยุทธ์{plan.filterOn && " × (ตัวกรอง + ไม่กรอง)"} = <b>{size.runs.toLocaleString()} รอบ</b>
+              {size.sets.length} ชุดข้อมูล × {size.strategies.length} กลยุทธ์{plan.tuneOn && " × ชุดค่า"}{stopOn && " × SL/TP"}{plan.filterOn && " × (ตัวกรอง + ไม่กรอง)"} = <b>{size.runs.toLocaleString()} รอบ</b>
               <span className={cn("ml-1.5 px-1 py-px text-[10px] font-medium", level === "เล็ก" || level === "กลาง" ? "bg-muted text-muted-foreground" : "bg-warn/15 text-warn")}>ชุด{level}</span>
             </p>
             {mounted && ready && (
@@ -659,7 +782,11 @@ export default function LabPage() {
                 <Play size={14} weight="fill" /> รัน {size.runs.toLocaleString()} รอบ
               </Button>
             )}
-            {!ready && <p className="mt-1 text-[10px] text-warn">ยังไม่ได้เลือก: {missing}</p>}
+            {tooBig && (
+              <p className="mt-1 flex gap-1 text-[10px] text-warn"><Warning size={12} className="shrink-0" />
+                ชุดข้อมูลหนึ่งมี {size.setRuns.toLocaleString()} รอบ เกิน {LAB_MAX_SET_RUNS.toLocaleString()} — ลดจำนวนกลยุทธ์ ระดับความละเอียดของขั้น 4 / 5 หรือตัวกรอง</p>
+            )}
+            {!ready && missing && <p className="mt-1 text-[10px] text-warn">ยังไม่ได้เลือก: {missing}</p>}
           </div>
         </div>
 
@@ -687,6 +814,8 @@ export default function LabPage() {
                   ? <>ช่วง {fmtDate(run.window.start, true)} → {fmtDate(run.window.end, true)} ({fmtDays(run.window.end - run.window.start)})</>
                   : "ไฟล์ CSV"}
                 {" · "}{run.runs.toLocaleString()} รอบ · {settingsText(run.config)}
+                {run.variants && " · ลองชุดค่าพารามิเตอร์"}
+                {run.shape?.some((x) => x.x > 1) && " · ลองชุด SL / TP"}
                 {run.plan.override && ` · ค่าตั้งจาก “${run.plan.override.name}”`}
               </p>
 
@@ -749,12 +878,13 @@ export default function LabPage() {
               <p className="text-muted-foreground">
                 จัดอันดับเร็ว ๆ: กดชุดสำเร็จ <b className="text-foreground">“จัดอันดับทุกกลยุทธ์บนกราฟนี้”</b> แล้วกดรัน — ได้อันดับของทุกกลยุทธ์บนเหรียญ + timeframe เดียวกับหน้ากราฟ
               </p>
-              <p className="text-muted-foreground">จะทดสอบกว้างกว่านั้น ตั้งแผน 3 ขั้นทางซ้าย: ข้อมูล (หลายเหรียญ / หลาย timeframe) → กลยุทธ์ → ตัวกรองเทรนด์ใหญ่ ผลสรุปเป็น 4 มุมมอง:</p>
+              <p className="text-muted-foreground">จะทดสอบกว้างกว่านั้น ตั้งแผนทางซ้าย: ข้อมูล (หลายเหรียญ / หลาย timeframe) → กลยุทธ์ → ตัวกรองเทรนด์ใหญ่ → ลองค่าพารามิเตอร์ → ลอง Stop Loss / Take Profit ผลสรุปเป็นมุมมอง:</p>
               <ul className="space-y-1.5">
                 <li><b>อันดับ</b> — ทุกกลยุทธ์เรียงจากดีสุด เลือกเรียงตามกำไร อัตราชนะ Profit Factor Drawdown Sharpe หรือจำนวนเทรด</li>
                 <li><b>กลยุทธ์</b> — ค่าเฉลี่ยทุกชุดข้อมูล พร้อมจำนวนชุดที่มีกำไร และชุดที่แย่สุด (เมื่อทดสอบหลายชุด)</li>
                 <li><b>เหรียญ × TF</b> — ตารางสี ดูทันทีว่าเหรียญ / timeframe ไหนได้ผล (เมื่อทดสอบหลายชุด)</li>
                 <li><b>ตัวกรอง</b> — ตัวกรอง + timeframe ไหนเพิ่มกำไรมากสุด (เมื่อเปิดขั้นที่ 3)</li>
+                <li><b>ค่าที่ลอง</b> — ค่าพารามิเตอร์แต่ละค่า และ SL / TP แต่ละชุด ได้ผลอย่างไร ทั้งช่วงหาค่าและช่วงตรวจ (เมื่อเปิดขั้นที่ 4 / 5)</li>
               </ul>
               <p className="text-muted-foreground">
                 แตะแถวของผลเพื่อดูกราฟ จุดเข้า-ออก และสรุป · กด <BookmarkSimple size={12} className="inline align-[-2px]" /> เพื่อบันทึกผลนั้นไปเทียบกันที่ “ที่บันทึกไว้” ·
@@ -791,7 +921,7 @@ export default function LabPage() {
           )}
           {run && summary && (
             <ResultsView key={run.id} run={run} sum={summary} onSaveMany={(refs) => void saveRows(refs)}
-              act={{ onOpen: (s, f, key) => setViewing({ s, f, key }), onSave: (s, f, key) => void saveRows([{ s, f, key }]), isSaved, busy: !!saving }} />
+              act={{ onOpen: (ref) => setViewing(ref), onSave: (ref) => void saveRows([ref]), isSaved, busy: !!saving }} />
           )}
         </div>
       </main>
@@ -802,8 +932,13 @@ export default function LabPage() {
         onClose={() => setViewing(null)}
         className="sm:w-[min(1120px,96vw)] max-sm:max-h-[94dvh]"
         title={viewSetup ? <>{viewSetup.def.name} <span className="font-normal text-muted-foreground">· {viewSetup.label}</span></> : ""}
-        description={viewSetup && viewing
-          ? `${viewing.f ? `กรองด้วย ${filterLabel(viewing.f)}` : "ไม่ใช้ตัวกรอง"} · ${settingsText(viewSetup.config)}`
+        description={viewSetup && viewing && run
+          ? [
+              setupText(run, viewing, viewing.key).params && `ชุดค่า: ${setupText(run, viewing, viewing.key).params}`,
+              viewing.f ? `กรองด้วย ${filterLabel(viewing.f)}` : "ไม่ใช้ตัวกรอง",
+              settingsText(viewSetup.config),
+              viewRow?.a && viewRow.b && `ช่วงหาค่า ${fmtPct(viewRow.a.ret, 1)} → ช่วงตรวจ ${fmtPct(viewRow.b.ret, 1)}`,
+            ].filter(Boolean).join(" · ")
           : undefined}
       >
         {viewSetup && viewing && run && (
