@@ -13,6 +13,7 @@ import { HTF_CHOICES, htfTrend, normalizeHtf } from "@/lib/engine/htf";
 import { getPool, AbortedError } from "@/lib/engine/worker/pool";
 import { DEFAULT_CONFIG, HTF_LABELS, type BacktestConfig, type BacktestResult, type Bars, type Trade, type PanePlot, type Params } from "@/lib/engine/types";
 import { useKlineData } from "./lib/use-kline-data";
+import { MAX_STORED_BARS } from "./lib/kline-store";
 import { useHtfSets, type HtfWant } from "./lib/use-htf-data";
 import { useLocalState } from "./lib/use-local-state";
 import { useMediaQuery } from "./lib/use-media";
@@ -35,6 +36,12 @@ import { listSaved, makeSaved, onSavedChange, putSaved, readStartup, replaceSave
 /** Upper bound of bars fetched (evaluation window + warm-up) — 50 Binance requests */
 const MAX_BARS = 50_000;
 
+/** `next` is `prev` with bars added at the end (the last one may have moved — it was still forming) */
+function extendsBars(next: Bars, prev: Bars): boolean {
+  const n = prev.length;
+  return n > 0 && next.length >= n && next.time[0] === prev.time[0] && next.time[n - 1] === prev.time[n - 1];
+}
+
 export default function KlinesPage() {
   const router = useRouter();
   const data = useKlineData();
@@ -43,6 +50,8 @@ export default function KlinesPage() {
   const [symbol, setSymbol] = useLocalState("klines.symbol", "BTCUSDT");
   const [interval, setInterval] = useLocalState<Interval>("klines.interval", "1h");
   const [limit, setLimit] = useLocalState("klines.limit", 1000);
+  /** A quick range up to the present ("1 year"…) chosen instead of the latest N bars: from this time on (null = latest N) */
+  const [rangeFrom, setRangeFrom] = useLocalState<number | null>("klines.rangeFrom", null);
   const [strategyId, setStrategyId] = useLocalState("klines.strategy", "supertrend");
   const [paramsById, setParamsById] = useLocalState<Record<string, Params>>("klines.params", {});
   const [config, setConfig] = useLocalState<BacktestConfig>("klines.config", DEFAULT_CONFIG);
@@ -113,6 +122,8 @@ export default function KlinesPage() {
   const desiredRef = useRef(desiredTotal);
   useEffect(() => { desiredRef.current = desiredTotal; }, [desiredTotal]);
   const requestedRef = useRef("");
+  const rangeFromRef = useRef(rangeFrom);
+  useEffect(() => { rangeFromRef.current = rangeFrom; }, [rangeFrom]);
 
   /** Market switched to match data that is loaded separately (a CSV file, a saved range) — that change must not fetch "latest" ("*" = whatever the market is) */
   const csvMarketRef = useRef("");
@@ -124,18 +135,24 @@ export default function KlinesPage() {
     csvMarketRef.current = "";
     const src = sourceRef.current;
     if (src?.kind === "range") { loadRange(symbol, interval, src.start, src.toNow ? Date.now() : src.end, src.toNow); return; }
+    // First load of a visit: the range chosen last time, up to now (unless this timeframe makes it too long to store)
+    const from = src ? null : rangeFromRef.current;
+    if (from !== null && (Date.now() - from) / (INTERVAL_MINUTES[interval] * 60_000) <= MAX_STORED_BARS) {
+      loadRange(symbol, interval, from, Date.now(), true);
+      return;
+    }
     requestedRef.current = `${symbol}|${interval}|${desiredRef.current}`;
     loadLatest(symbol, interval, desiredRef.current);
   }, [ready, symbol, interval, loadLatest, loadRange]);
 
   // Fetch more history when a strategy needs a longer warm-up than what is loaded
   useEffect(() => {
-    if (!ready || data.loading || !isLatest || data.klines.length === 0 || bars.length >= desiredTotal) return;
+    if (!ready || data.loading || data.updating || !isLatest || data.klines.length === 0 || bars.length >= desiredTotal) return;
     const key = `${symbol}|${interval}|${desiredTotal}`;
     if (requestedRef.current === key) return; // already asked — the exchange may simply have less history
     requestedRef.current = key;
     loadLatest(symbol, interval, desiredTotal);
-  }, [ready, data.loading, data.klines.length, isLatest, bars.length, desiredTotal, symbol, interval, loadLatest]);
+  }, [ready, data.loading, data.updating, data.klines.length, isLatest, bars.length, desiredTotal, symbol, interval, loadLatest]);
 
   // ─── Higher-timeframe trend filter ────────────────────────
   // The filter of this strategy (config.htf) — found in the test lab, which tries filters × timeframes against no filter.
@@ -158,6 +175,7 @@ export default function KlinesPage() {
     firstTime: bars.length ? bars.time[0] : null,
     lastTime: bars.length ? bars.time[bars.length - 1] : null,
     ltfMinutes: dataTfMinutes,
+    attempt: data.loadedAt?.getTime(),
   });
   const htfKlines = htfActive ? htf.sets[htfCfg.interval] ?? null : null;
   const htfError = htf.error ? `โหลดข้อมูล ${HTF_LABELS[htf.error.interval]} ไม่สำเร็จ: ${htf.error.message}` : null;
@@ -196,9 +214,9 @@ export default function KlinesPage() {
     : []), [trend, htfLabel]);
 
   // ─── Single backtest (auto-runs on the worker pool, debounced) ──
-  const [single, setSingle] = useState<{ bars: Bars; result: BacktestResult } | null>(null);
+  const [single, setSingle] = useState<{ bars: Bars; dataId: number; result: BacktestResult } | null>(null);
   /** Everything one run depends on — a new object whenever any of it changes */
-  const job = useMemo(() => ({ bars, def, params, config, evalBars, sets: htf.sets }), [bars, def, params, config, evalBars, htf.sets]);
+  const job = useMemo(() => ({ bars, dataId: data.dataId, def, params, config, evalBars, sets: htf.sets }), [bars, data.dataId, def, params, config, evalBars, htf.sets]);
   /** The job that finished last, and its error (validation / not enough data) */
   const [settled, setSettled] = useState<{ job: object; error: string | null } | null>(null);
 
@@ -218,7 +236,7 @@ export default function KlinesPage() {
     const t = setTimeout(() => {
       getPool()
         .run({ indicatorId: job.def.id, params: job.params, config: job.config, full: true, evalBars: job.evalBars }, ctrl.signal)
-        .then((result) => { if (!ctrl.signal.aborted) { setSingle({ bars: job.bars, result }); setSettled({ job, error: null }); } })
+        .then((result) => { if (!ctrl.signal.aborted) { setSingle({ bars: job.bars, dataId: job.dataId, result }); setSettled({ job, error: null }); } })
         .catch((err) => {
           if (err instanceof AbortedError || ctrl.signal.aborted) return;
           setSingle(null);
@@ -232,13 +250,20 @@ export default function KlinesPage() {
   const running = bars.length === 0 ? false : waitingHtf ? !htfError : settled?.job !== job;
   const runError = waitingHtf ? htfError : settled?.error ?? null;
 
-  // A result only belongs to the bars it was computed on
-  const result = single && single.bars === bars ? single.result : null;
+  // A result only belongs to the bars it was computed on — or to the same bars with newer ones added at the end,
+  // where it stays on screen until the new one is ready
+  const result = single && (single.bars === bars || (single.dataId === data.dataId && extendsBars(bars, single.bars))) ? single.result : null;
 
   // ─── Trade picked in the history → shown on the chart ─────
   const [focus, setFocus] = useState<{ trade: Trade; seq: number } | null>(null);
-  // Only while it is still one of the current result's trades
-  const focusNow = focus && result?.trades.includes(focus.trade) ? focus : null;
+  // Only while it is still one of the current result's trades (an update of the bars makes new trade objects)
+  const focusNow = useMemo(() => {
+    if (!focus || !result) return null;
+    if (result.trades.includes(focus.trade)) return focus;
+    const { side, entryTime, entryPrice } = focus.trade;
+    const same = result.trades.find((t) => t.entryTime === entryTime && t.side === side && t.entryPrice === entryPrice);
+    return same ? { trade: same, seq: focus.seq } : null;
+  }, [focus, result]);
   /** Chart toolbar navigation: focus a trade without leaving the chart */
   const focusOnChart = useCallback((trade: Trade) => {
     setFocus((f) => ({ trade, seq: (f?.seq ?? 0) + 1 }));
@@ -296,6 +321,7 @@ export default function KlinesPage() {
         if (overlays) setOverlayIds(overlays.map((o) => o.id).filter((id) => !!getIndicator(id)));
         if (e.data?.kind === "latest") {
           setLimit(Math.min(MAX_BARS, Math.max(50, Math.round(e.data.limit))));
+          setRangeFrom(null);
         } else if (e.data?.kind === "csv") {
           // Loaded right here, so the market effect below must not fetch "latest" on top
           csvMarketRef.current = e.symbol && tf ? `${e.symbol}|${tf}` : "*";
@@ -303,6 +329,7 @@ export default function KlinesPage() {
         } else if (e.data && e.symbol && tf) {
           csvMarketRef.current = `${e.symbol}|${tf}`;
           loadRange(e.symbol, tf, e.data.start, e.data.toNow ? Date.now() : e.data.end, e.data.toNow);
+          if (e.data.toNow) setRangeFrom(e.data.start);
         }
         if (e.symbol) setSymbol(e.symbol);
         if (tf) setInterval(tf);
@@ -311,7 +338,7 @@ export default function KlinesPage() {
       setReady(true);
     });
     return () => { alive = false; };
-  }, [setError, setStrategyId, setParamsById, setConfig, setOverlayIds, setLimit, setSymbol, setInterval, loadCsv, loadRange]);
+  }, [setError, setStrategyId, setParamsById, setConfig, setOverlayIds, setLimit, setRangeFrom, setSymbol, setInterval, loadCsv, loadRange]);
 
   // ─── Send the current strategy to the trading bot (/trading/Binance) ──
   const [sentPreset, setSentPreset] = useState<{ id: string; key: string } | null>(null);
@@ -423,8 +450,8 @@ export default function KlinesPage() {
   const changePct = bars.length > 1 ? ((bars.close[bars.length - 1] - bars.close[0]) / bars.close[0]) * 100 : null;
 
   /** The data runs up to the present — the strategy's last state is the signal right now */
-  const liveData = isLatest || (data.source?.kind === "range" && !!data.source.toNow);
-  const busyText = data.loading ? "กำลังโหลดข้อมูล…" : running ? "กำลังทดสอบ…" : null;
+  const liveData = !data.stale && (isLatest || (data.source?.kind === "range" && !!data.source.toNow));
+  const busyText = data.loading ? "กำลังโหลดข้อมูล…" : data.updating ? "กำลังอัปเดตแท่งล่าสุด…" : running ? "กำลังทดสอบ…" : null;
   const canSend = !running && !runError && !data.loading;
 
   /** Strategy settings + shortcuts to the lab — the column beside the chart (desktop) / the sheet (phones) */
@@ -508,7 +535,7 @@ export default function KlinesPage() {
         lastClose={lastClose}
         changePct={changePct}
         barCount={evalBars ?? bars.length}
-        loading={data.loading}
+        loading={data.loading || data.updating}
         onOpenData={() => openData()}
         onOpenSymbol={() => setSymOpen("single")}
       />
@@ -628,7 +655,7 @@ export default function KlinesPage() {
             )}
 
             {bars.length > 0 ? (
-              <PriceChart bars={bars} indicators={chartIndicators} trades={result?.trades ?? null} showTrades={showTrades} compact={!isDesktop} evalBars={evalBars} extraOverlays={htfOverlays} extraPanes={htfPanes} focus={focusNow} />
+              <PriceChart bars={bars} indicators={chartIndicators} trades={result?.trades ?? null} showTrades={showTrades} compact={!isDesktop} evalBars={evalBars} extraOverlays={htfOverlays} extraPanes={htfPanes} focus={focusNow} fitKey={String(data.dataId)} />
             ) : (
               <div className="grid h-[320px] place-items-center px-4 text-center text-xs text-muted-foreground lg:h-[460px]">
                 {data.loading ? `กำลังโหลด ${symbol} ${interval}…${data.progress ? ` ${data.progress.toLocaleString()} แท่ง` : ""}` : "ยังไม่มีข้อมูล — กดปุ่ม “ข้อมูล” ด้านบน"}
@@ -750,12 +777,17 @@ export default function KlinesPage() {
         csvFiles={data.csvFiles}
         onLatest={(l) => {
           setLimit(l);
+          setRangeFrom(null);
           const total = Math.min(MAX_BARS, l + neededWarmup);
           requestedRef.current = `${symbol}|${interval}|${total}`;
           loadLatest(symbol, interval, total);
         }}
         warmup={neededWarmup}
-        onRange={(s, e, toNow) => loadRange(symbol, interval, s, e, toNow)}
+        onRange={(s, e, toNow) => {
+          // Only a range up to now is remembered: opening the page is meant to show the present
+          if (toNow) setRangeFrom(s);
+          loadRange(symbol, interval, s, e, toNow);
+        }}
         storeUse={data.storeUse}
         onCsv={loadFileToChart}
         onCancel={data.cancel}

@@ -151,6 +151,8 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
   const indicatorSeriesRef = useRef<ISeriesApi<SeriesType>[]>([]);
   const fittedBarsRef = useRef<Bars | string | null>(null);
   const focusLinesRef = useRef<IPriceLine[]>([]);
+  /** The trade + data the chart was scrolled to last — replacing `bars` under the same `fitKey` must not scroll again */
+  const scrolledRef = useRef<{ seq: number; token: Bars | string; compact: boolean } | null>(null);
   const digitsRef = useRef(priceDigits);
   digitsRef.current = priceDigits;
   const userLinesRef = useRef<IPriceLine[]>([]);
@@ -333,6 +335,7 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
       const d = bars.length - lenBefore;
       if (d < 0 || rangeBefore.to >= lenBefore - 1) chart.timeScale().setVisibleLogicalRange({ from: rangeBefore.from + d, to: rangeBefore.to + d });
     }
+    if (fitKey !== undefined) writeLegend(legendRef.current, bars, bars.length - 1, null, digitsRef.current);
   }, [bars, plots, compact, extraOverlays, extraPanes, fitKey]);
 
   // ─── Live: the candle in progress (after setData above, which drops it) ───
@@ -412,7 +415,8 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
     for (const l of focusLinesRef.current) candle.removePriceLine(l);
     focusLinesRef.current = [];
     const t = focus?.trade;
-    if (!t || t.entryIdx < 0 || t.exitIdx >= bars.length) return;
+    if (!focus || !t) scrolledRef.current = null;
+    if (!focus || !t || t.entryIdx < 0 || t.exitIdx >= bars.length) return;
 
     const long = t.side === "long";
     const win = t.pnlPct >= 0;
@@ -420,6 +424,11 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
       candle.createPriceLine({ price: t.entryPrice, color: long ? UP : DOWN, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: long ? "เข้า L" : "เข้า S" }),
       candle.createPriceLine({ price: t.exitPrice, color: win ? UP : DOWN, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: `${t.exitReason === "end" ? "ถืออยู่" : "ออก"} ${win ? "+" : ""}${t.pnlPct.toFixed(1)}%` }),
     ];
+
+    const token = fitKey ?? bars;
+    const was = scrolledRef.current;
+    if (was && was.seq === focus.seq && was.token === token && was.compact === compact) return;
+    scrolledRef.current = { seq: focus.seq, token, compact };
 
     // Show the whole trade with some bars around it (at least a readable window)
     const len = t.exitIdx - t.entryIdx;
@@ -437,7 +446,7 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
     };
     apply();
     return () => cancelAnimationFrame(raf);
-  }, [focus, bars, compact]);
+  }, [focus, bars, compact, fitKey]);
 
   /** Fit the Y axis only: every pane's price scale back to auto-scale (the time range is left as it is) */
   const fitPriceAxis = () => {
