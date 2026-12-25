@@ -18,6 +18,7 @@ import type {
   StopRule,
   TimeGrid,
   Trade,
+  TradeEnds,
   TradeMode,
 } from "./types";
 
@@ -634,6 +635,17 @@ export function yearsOf(bars: Bars, r: BacktestResult, tfMs: number): YearRow[] 
   const c0 = bars.close[from];
   if (bars.length - from < 2 || !(c0 > 0)) return [];
   return byYear(bars.time.slice(from).map((t) => t + tfMs), r.equityCurve.slice(from), bars.close.slice(from).map((c) => (c / c0 - 1) * 100), bars.time[from]);
+}
+
+/** The best and the worst trade of a run */
+export function tradeEnds(trades: Trade[]): TradeEnds {
+  let best: Trade | null = null, worst: Trade | null = null;
+  for (const t of trades) {
+    if (t.pnlPct > (best?.pnlPct ?? 0)) best = t;
+    if (t.pnlPct < (worst?.pnlPct ?? 0)) worst = t;
+  }
+  const cut = (t: Trade | null) => t && { side: t.side, entryTime: t.entryTime, entryPrice: t.entryPrice, exitTime: t.exitTime, exitPrice: t.exitPrice, pnlPct: t.pnlPct };
+  return { best: cut(best), worst: cut(worst) };
 }
 
 /** The account was lost: nothing after that point counts */

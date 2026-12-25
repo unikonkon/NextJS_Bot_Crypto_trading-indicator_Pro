@@ -440,7 +440,13 @@ export interface BacktestSummary extends BacktestStats, RunInfo {
   parts?: { a: PartStats; b: PartStats };
   /** The equity curve read at the times of `RunJob.grid`, % */
   onGrid?: Float32Array;
+  /** `RunJob.ends`: the trade that made the most and the one that lost the most (null = none was won / lost) */
+  ends?: TradeEnds;
 }
+
+/** One trade, as little as a picture of it needs */
+export type TradeSpan = Pick<Trade, "side" | "entryTime" | "entryPrice" | "exitTime" | "exitPrice" | "pnlPct">;
+export interface TradeEnds { best: TradeSpan | null; worst: TradeSpan | null }
 
 /** Points in time shared by several backtests: `n` steps of `step` ms after `start` (the last one = the end of the data) */
 export interface TimeGrid {

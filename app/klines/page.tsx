@@ -443,7 +443,8 @@ export default function KlinesPage() {
     const cur = data.source;
     const src = c.source ?? cur;
     if (tf !== interval) {
-      const h = normalizeHtf(config.htf);
+      // Turned on together with the new timeframe: it has somewhere to go back to as well
+      const h = { ...normalizeHtf(config.htf), ...(c.config?.htf?.enabled ? { enabled: true } : {}) };
       setHtfBack(filterForTimeframe(h, htfBack, INTERVAL_MINUTES[tf]).back);
     } else if (c.config?.htf?.interval === "1w" && config.htf?.interval && config.htf.interval !== "1w") {
       setHtfBack(config.htf.interval); // raised to weekly by a filter button on a daily chart
@@ -457,7 +458,7 @@ export default function KlinesPage() {
       requestedRef.current = `${symbol}|${tf}|${src.limit}`;
       loadLatest(symbol, tf, src.limit);
     } else {
-      if (src.toNow && cur?.kind !== "range") { setRangeFrom(src.start); setRangeAuto(true); }
+      if (src.toNow && (cur?.kind !== "range" || cur.start !== src.start)) { setRangeFrom(src.start); setRangeAuto(true); }
       loadRange(symbol, tf, src.start, src.toNow ? Date.now() : src.end, src.toNow);
     }
   }, [def.id, interval, data.source, config.htf, htfBack, symbol, setStrategyId, setParamsById, setConfig, setHtfBack, setInterval, setRangeFrom, setRangeAuto, loadLatest, loadRange]);
@@ -888,6 +889,7 @@ export default function KlinesPage() {
             onAllIndicators={() => { setShelfOpen(false); setPicker("strategy"); }}
             onSettings={() => setStrategyOpen(true)}
             onPot={potInLab}
+            onBtcHold={() => router.push("/klines/lab/btc")}
           />
 
           {/* Phones: what to do with this strategy (from `lg` up the same actions end the settings column) */}

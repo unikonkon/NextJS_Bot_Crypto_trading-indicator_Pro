@@ -63,7 +63,7 @@ function RowIcon({ r }: { r: HistoryRow }) {
   const box = "grid size-9 shrink-0 place-items-center rounded-lg";
   if (r.log.kind === "error") return <span className={cn(box, "bg-warn/15 text-warn")}><Warning size={17} weight="fill" /></span>;
   if (r.log.kind === "test") return <span className={cn(box, "bg-muted text-muted-foreground")}><PaperPlaneTilt size={17} /></span>;
-  const to = r.sig?.to;
+  const to = r.log.above !== undefined ? (r.log.above ? "long" : null) : r.sig?.to;
   if (to === "long") return <span className={cn(box, "bg-up/15 text-up")}><TrendUp size={17} weight="bold" /></span>;
   if (to === "short") return <span className={cn(box, "bg-down/15 text-down")}><TrendDown size={17} weight="bold" /></span>;
   return <span className={cn(box, "bg-muted text-muted-foreground")}><SignOut size={17} /></span>;
@@ -169,6 +169,7 @@ function Details({ r, group, now, onFilter }: { r: HistoryRow; group: HistoryGro
           <p className="text-[11px] text-muted-foreground">
             {!w ? "server เลิกเฝ้ากลยุทธ์นี้แล้ว"
               : w.paused ? "server พักการเฝ้ากลยุทธ์นี้อยู่"
+              : ws && w.btcHold ? `server ยังเฝ้าอยู่ · ตอนนี้กฎนี้ให้${ws.target ? "ถือทั้งชุด" : "ถือเงินสด"}`
               : ws ? <>server ยังเฝ้าอยู่ · ตอนนี้{ws.target ? <> ถือ <b className={ws.target === "long" ? "text-up" : "text-down"}>{SIDE_TEXT(ws.target)}</b></> : " ว่าง รอสัญญาณ"}</>
               : "server ยังเฝ้าอยู่ · รอตรวจรอบแรก"}
           </p>

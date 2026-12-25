@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { alertsEnv, sameSecret, serverStatus, storageKind } from "@/lib/alerts/env";
+import { HOLD_ID, HOLD_NAME, readHold, sameHold, type BtcHold } from "@/lib/btc-hold";
+import { BTC_FILTER, DEFAULT_CONFIG } from "@/lib/engine/types";
 import { watchBlocker } from "@/lib/alerts/evaluate";
 import { deliver } from "@/lib/alerts/notify";
 import { K, StorageError, appendLog, asChannels, asLog, asStates, asWatches, kvGet, kvSet, loadChannels } from "@/lib/alerts/store";
@@ -69,6 +71,12 @@ function cleanPreset(raw: unknown): BotPreset {
   return preset;
 }
 
+/** The rule "hold the set while BTC is above its line" in the shape of a watch: a stand-in strategy on BTC's daily candles */
+const holdPreset = (hold: BtcHold): BotPreset => ({
+  id: uid(), createdAt: Date.now(), indicatorId: HOLD_ID, indicatorName: HOLD_NAME, params: { length: hold.length }, config: DEFAULT_CONFIG,
+  symbol: BTC_FILTER.symbol, interval: BTC_FILTER.interval, backtest: null,
+});
+
 /** Pairs to follow together: valid, each once — one pair or none is not a basket */
 function cleanCoins(raw: unknown): string[] | undefined {
   if (!Array.isArray(raw)) return undefined;
@@ -96,15 +104,18 @@ async function act(action: string, body: Body, origin: string): Promise<Record<s
 
     // ─── Watches ───────────────────────────────────────────
     case "watch-add": {
-      const market: AlertMarket = body.market === "futures" ? "futures" : "spot";
-      const preset = cleanPreset(body.preset);
-      const blocker = watchBlocker({ preset, market });
+      const asked = body.btcHold as { length?: unknown; coins?: unknown } | undefined;
+      const btcHold = asked ? readHold(asked.length, asked.coins, MAX_WATCH_COINS) : null;
+      if (asked && !btcHold) throw new Refused("กฎถือทั้งชุดนี้ไม่ถูกต้อง");
+      const market: AlertMarket = !btcHold && body.market === "futures" ? "futures" : "spot";
+      const preset = btcHold ? holdPreset(btcHold) : cleanPreset(body.preset);
+      const blocker = watchBlocker({ preset, market, ...(btcHold ? { btcHold } : {}) });
       if (blocker) throw new Refused(blocker);
       const watches = asWatches((await kvGet([K.watches]))[0]);
-      const basket = cleanCoins((body.preset as Partial<BotPreset>).coins);
+      const basket = btcHold ? undefined : cleanCoins((body.preset as Partial<BotPreset>).coins);
       if (basket && !basket.includes(preset.symbol)) preset.symbol = basket[0];
       const coins = basket ?? [preset.symbol];
-      if (watches.some((x) => sameWatch(x, preset, market, coins))) throw new Refused("กลยุทธ์นี้เฝ้าอยู่แล้ว");
+      if (watches.some((x) => (btcHold ? !!x.btcHold && sameHold(x.btcHold, btcHold) : sameWatch(x, preset, market, coins)))) throw new Refused("กลยุทธ์นี้เฝ้าอยู่แล้ว");
       if (watches.length >= MAX_WATCHES) throw new Refused(`เฝ้าได้สูงสุด ${MAX_WATCHES} กลยุทธ์ — ลบรายการที่ไม่ใช้ก่อน`);
       const others = watches.flatMap(unitsOf);
       if (others.length + coins.length > MAX_ALL_COINS) throw new Refused(`เฝ้ารวมได้สูงสุด ${MAX_ALL_COINS} เหรียญ ตอนนี้เฝ้าอยู่ ${others.length} เหรียญ ลบรายการที่ไม่ใช้ หรือลดเหรียญในชุดนี้ก่อน`);
@@ -113,7 +124,7 @@ async function act(action: string, body: Body, origin: string): Promise<Record<s
         const cpu = estimateQuota([...others.filter((x) => !x.paused).map((x) => x.preset.interval), ...basket.map(() => preset.interval)]).cpuPct;
         if (cpu > BASKET_CPU_PCT) throw new Refused(`ชุดนี้จะทำให้ใช้โควตาฟรีของ Vercel ราว ${Math.round(cpu)}% เลือกแท่งที่ใหญ่ขึ้น หรือลดจำนวนเหรียญ`);
       }
-      const watch: AlertWatch = { id: uid(), createdAt: Date.now(), preset, market, paused: false, ...(basket ? { coins: basket } : {}) };
+      const watch: AlertWatch = { id: uid(), createdAt: Date.now(), preset, market, paused: false, ...(basket ? { coins: basket } : {}), ...(btcHold ? { btcHold } : {}) };
       await kvSet(K.watches, [watch, ...watches]);
       // First evaluation now, so the page shows what the strategy holds (a running round is waited for briefly)
       for (let i = 0; i < 3; i++) {

@@ -6,6 +6,7 @@
  * backtest holds never changes because the window slid. Unlike the bot nothing is cached between calls:
  * every evaluation loads the whole window again (one call per candle close).
  */
+import { HOLD_LENGTHS, HOLD_MIN_COINS, holdNow, type HoldNow } from "@/lib/btc-hold";
 import { BTC_FILTER, HTF_MINUTES, type Side } from "@/lib/engine/types";
 import { normalizeHtf } from "@/lib/engine/htf";
 import { getIndicator, htfApplies, htfIndicator, htfWarmupBars, normalizeParams } from "@/lib/engine/registry";
@@ -50,7 +51,8 @@ async function fetchBtcDaily(total: number): Promise<KlineData[]> {
 }
 
 /** Why a watch cannot be followed (null = OK) */
-export function watchBlocker(w: Pick<AlertWatch, "preset" | "market">): string | null {
+export function watchBlocker(w: Pick<AlertWatch, "preset" | "market" | "btcHold">): string | null {
+  if (w.btcHold) return (HOLD_LENGTHS as readonly number[]).includes(w.btcHold.length) && w.btcHold.coins.length >= HOLD_MIN_COINS ? null : "กฎถือทั้งชุดนี้ไม่ถูกต้อง";
   const p = w.preset;
   if (!/^[A-Z0-9]{5,20}$/.test(p.symbol ?? "")) return "ชื่อคู่เหรียญไม่ถูกต้อง";
   if (!(INTERVAL_MS(p.interval) >= 60_000)) return "Timeframe นี้เล็กเกินไป — server ตรวจได้นาทีละครั้ง";
@@ -74,6 +76,8 @@ export interface WatchResult {
   state: WatchState;
   /** The target changed — send a notification */
   event: WatchEvent | null;
+  /** A `btcHold` watch: BTC crossed its line — send a notification */
+  crossed?: HoldNow;
   /** No new closed candle since the last evaluation (`state.nextBarAt` says when to ask again) */
   pending: boolean;
 }
@@ -87,8 +91,33 @@ export function blankState(): WatchState {
   return { ...BLANK };
 }
 
+/** Days looked back past the average, to tell since when BTC is on its side of the line */
+const HOLD_LOOKBACK = 400;
+
+/** BTC's last closed day against its average. The side found first is adopted without a notification */
+async function evaluateHold(length: number, prev: WatchState): Promise<WatchResult> {
+  const rows = await fetchLatestServer(BTC_FILTER.symbol, BTC_FILTER.interval, length + HOLD_LOOKBACK);
+  const { closed, forming } = splitClosed(rows);
+  const now = holdNow(closed.map((k) => ({ time: k.openTime, close: +k.close })), length);
+  if (!now) throw new Error(`แท่งเทียนไม่พอ (${closed.length})`);
+  const last = closed[closed.length - 1];
+  const nextBarAt = forming ? forming.closeTime + 1 : last.closeTime + 1 + INTERVAL_MS(BTC_FILTER.interval);
+  if (prev.primed && last.openTime <= prev.lastBar) return { state: { ...prev, nextBarAt, fails: 0, error: null, retryAt: 0 }, event: null, pending: true };
+  const target: Side | null = now.above ? "long" : null;
+  const crossed = prev.primed && target !== prev.target;
+  const at = Date.now();
+  return {
+    state: {
+      ...prev, primed: true, target, since: now.since ? { time: now.since.time, price: now.since.close } : null, lastBar: last.openTime, lastClose: now.close, nextBarAt,
+      checkedAt: at, changedAt: crossed ? at : prev.changedAt, fails: 0, error: null, retryAt: 0,
+    },
+    event: null, pending: false, ...(crossed ? { crossed: now } : {}),
+  };
+}
+
 export async function evaluateWatch(w: AlertWatch, prevState: WatchState | null): Promise<WatchResult> {
   const prev = prevState ?? blankState();
+  if (w.btcHold) return evaluateHold(w.btcHold.length, prev);
   const p = w.preset;
   const def = getIndicator(p.indicatorId);
   if (!def) throw new Error(`ไม่พบ indicator "${p.indicatorName}" ในระบบแล้ว`);

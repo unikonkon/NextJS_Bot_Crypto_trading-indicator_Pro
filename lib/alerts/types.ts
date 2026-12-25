@@ -4,6 +4,7 @@
  *
  * Nothing is traded here and no Binance key is involved: an alert only says what the strategy does.
  */
+import type { BtcHold } from "@/lib/btc-hold";
 import type { Side } from "@/lib/engine/types";
 import type { BotPreset } from "@/lib/trading/presets";
 
@@ -27,6 +28,11 @@ export interface AlertWatch {
   paused: boolean;
   /** Pairs followed together as one basket with the same setup (missing = `preset.symbol` only) — see lib/alerts/units */
   coins?: string[];
+  /**
+   * Not a strategy but one rule for a whole set of coins: hold them while BTC is above its long average.
+   * Only BTC is looked at (`preset` is a stand-in for it), so this counts as one coin and sends one message.
+   */
+  btcHold?: BtcHold;
 }
 
 /** What the server knows about a watch after its last evaluation */
@@ -138,6 +144,8 @@ export interface AlertLog {
   watchId?: string;
   /** Signal alerts only — entries stored before this field existed are read from their text instead */
   signal?: LogSignal;
+  /** A `btcHold` watch: BTC went above (true) or below its line */
+  above?: boolean;
   sent: Delivery;
 }
 

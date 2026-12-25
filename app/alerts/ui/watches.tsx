@@ -6,6 +6,7 @@ import { ArrowRight, CircleNotch, Eye, Funnel, Pause, Play, Plus, Trash, TrendDo
 import { Button } from "@/components/ui/button";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
+import { sameHold, type BtcHold } from "@/lib/btc-hold";
 import { getIndicator } from "@/lib/engine/registry";
 import { normalizeHtf } from "@/lib/engine/htf";
 import { extrasText } from "@/lib/engine/labels";
@@ -17,7 +18,7 @@ import { pnlPct } from "@/lib/alerts/history";
 import { cpuPctOf } from "@/lib/alerts/quota";
 import { basketOf, coinsOf, sameCoins, unitViews, type UnitView } from "@/lib/alerts/units";
 import { MAX_ALL_COINS, MAX_WATCHES, type AlertMarket, type AlertsView } from "@/lib/alerts/types";
-import { fmtPct, fmtPrice, toneClass } from "@/app/klines/lib/format";
+import { fmtDay, fmtPct, fmtPrice, toneClass } from "@/app/klines/lib/format";
 import { Empty, Section, fmtCountdown, fmtTime } from "@/app/trading/Binance/ui/parts";
 
 type Watch = AlertsView["watches"][number];
@@ -27,7 +28,7 @@ const MODE_TEXT = { long: "Long อย่างเดียว", short: "Short �
 const HEAVY_BELOW_MIN = 5;
 
 const sameSetup = (w: Watch, p: BotPreset) =>
-  w.preset.indicatorId === p.indicatorId && sameCoins(coinsOf(w), basketOf(p).length ? basketOf(p) : [p.symbol]) && w.preset.interval === p.interval
+  !w.btcHold &&   w.preset.indicatorId === p.indicatorId && sameCoins(coinsOf(w), basketOf(p).length ? basketOf(p) : [p.symbol]) && w.preset.interval === p.interval
   && JSON.stringify(w.preset.params) === JSON.stringify(p.params) && JSON.stringify(w.preset.config) === JSON.stringify(p.config);
 
 function nameOf(p: BotPreset): string {
@@ -192,6 +193,55 @@ function BasketCard({ w, now, busy, priceOf, onPause, onRemove, onRemoveCoin }: 
   );
 }
 
+/** The rule for a whole set: which side of its line BTC is on, and so whether the set is to be held */
+function HoldCard({ w, now, busy, onPause, onRemove }: {
+  w: Watch; now: number; busy: string | null; onPause: (paused: boolean) => void; onRemove: () => void;
+}) {
+  const s = w.state;
+  const { length, coins } = w.btcHold!;
+  const primed = !w.paused && !!s?.primed;
+  const held = primed && s!.target === "long";
+  const failing = !w.paused && !!s?.error;
+  return (
+    <li className={cn("border bg-background", held && "border-up/40")}>
+      <div className="flex items-start gap-3 px-3 py-2.5">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-xs font-semibold">{w.preset.indicatorName}</p>
+          <p className="text-[10px] text-muted-foreground"><b className="text-foreground">{coins.length} เหรียญ</b> · BTC เทียบค่าเฉลี่ย {length} วัน</p>
+          <p className="line-clamp-2 text-[10px] leading-snug text-muted-foreground">{coins.map(coinText).join(" ")}</p>
+        </div>
+        <div className="shrink-0 text-right">
+          {w.paused ? <p className="text-xs font-semibold text-muted-foreground">พักอยู่</p>
+            : !primed ? <p className="flex items-center justify-end gap-1 text-xs text-muted-foreground">{!failing && <CircleNotch size={12} className="animate-spin" />} {failing ? "ยังตรวจไม่ได้" : "รอตรวจรอบแรก"}</p>
+            : (
+              <>
+                <p className={cn("flex items-center justify-end gap-1 text-sm font-bold", held ? "text-up" : "text-muted-foreground")}>{held && <TrendUp size={15} weight="bold" />}{held ? "ถือทั้งชุด" : "ถือเงินสด"}</p>
+                {s!.since && <p className="text-[10px] tabular-nums text-muted-foreground">ตั้งแต่ {fmtDay(s!.since.time)}</p>}
+              </>
+            )}
+        </div>
+      </div>
+      {failing && (
+        <p className="flex gap-1.5 border-t border-dashed px-3 py-1.5 text-[10px] leading-snug text-warn">
+          <Warning size={12} className="mt-px shrink-0" /> ตรวจไม่สำเร็จ {s!.fails} รอบติดกัน: {s!.error}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-dashed px-3 py-1.5 text-[10px] tabular-nums text-muted-foreground">
+        {primed && <span>{s!.nextBarAt > now ? `ตรวจอีกครั้งใน ${fmtCountdown(s!.nextBarAt - now)}` : "วันเพิ่งปิด · รอ server ตรวจ"}</span>}
+        {w.paused && <span>ไม่ตรวจและไม่แจ้งเตือนจนกว่าจะกดเฝ้าต่อ</span>}
+        <span className="ml-auto flex items-center gap-1">
+          <Button variant="ghost" size="xs" onClick={() => onPause(!w.paused)} disabled={!!busy}>
+            {busy === `pause:${w.id}` ? <CircleNotch size={11} className="animate-spin" /> : w.paused ? <Play size={11} /> : <Pause size={11} />} {w.paused ? "เฝ้าต่อ" : "พัก"}
+          </Button>
+          <Button variant="ghost" size="xs" onClick={onRemove} disabled={!!busy} aria-label={`เลิกเฝ้า ${w.preset.indicatorName} ${length} วัน`}>
+            {busy === `rm:${w.id}` ? <CircleNotch size={11} className="animate-spin" /> : <Trash size={11} />} ลบ
+          </Button>
+        </span>
+      </div>
+    </li>
+  );
+}
+
 /** Two taps to delete: the first arms the button for a few seconds */
 function DeletePreset({ name, inUse, onDelete }: { name: string; inUse: boolean; onDelete: () => void }) {
   const [armed, setArmed] = useState(false);
@@ -256,7 +306,7 @@ function PresetRow({ p, market, watched, full, room, busy, botUses, onAdd, onDel
   );
 }
 
-export function WatchesSection({ view, presets, botPreset, now, busy, initialMarket, highlight, priceOf, onAdd, onDeletePreset, onPause, onRemove, onRemoveCoin }: {
+export function WatchesSection({ view, presets, botPreset, now, busy, initialMarket, highlight, hold, priceOf, onAdd, onAddHold, onDeletePreset, onPause, onRemove, onRemoveCoin }: {
   view: AlertsView;
   /** Strategies sent to the bot from the backtest page (kept on this device) */
   presets: BotPreset[];
@@ -267,9 +317,12 @@ export function WatchesSection({ view, presets, botPreset, now, busy, initialMar
   initialMarket: AlertMarket;
   /** Preset the page was opened for (listed first) */
   highlight: string | null;
+  /** Rule for a whole set the page was opened for */
+  hold: BtcHold | null;
   /** Latest price of a followed coin (null while unknown) */
   priceOf: (w: UnitView) => number | null;
   onAdd: (p: BotPreset, market: AlertMarket) => void;
+  onAddHold: (h: BtcHold) => void;
   /** Removes the preset from this browser only — a watch made from it keeps running */
   onDeletePreset: (id: string) => void;
   onPause: (id: string, paused: boolean) => void;
@@ -280,17 +333,31 @@ export function WatchesSection({ view, presets, botPreset, now, busy, initialMar
   const [market, setMarket] = useState<AlertMarket>(initialMarket);
   const full = view.watches.length >= MAX_WATCHES;
   const allCoins = view.watches.reduce((n, w) => n + coinsOf(w).length, 0);
+  const holdWatched = !!hold && view.watches.some((w) => w.btcHold && sameHold(w.btcHold, hold));
   const list = highlight ? [...presets].sort((a, b) => Number(b.id === highlight) - Number(a.id === highlight)) : presets;
 
   return (
     <Section step={2} done={view.watches.length > 0} title="กลยุทธ์ที่ให้ server เฝ้า"
       desc="ตรวจทุกครั้งที่แท่งเทียนปิด ด้วยเครื่องคำนวณเดียวกับหน้ากราฟ และบอท — แจ้งเมื่อกลยุทธ์เปลี่ยนสถานะ (เข้า / ปิด / กลับด้าน)">
       <div className="space-y-4">
+        {hold && !holdWatched && (
+          <div className="space-y-2 border border-primary p-3">
+            <p className="text-xs font-semibold">เตือนเมื่อ BTC ข้ามเส้น {hold.length} วัน</p>
+            <p className="text-[11px] leading-snug text-muted-foreground">
+              ตรวจวันละครั้งหลังแท่งวันปิดตอน 7 โมงเช้า ข้ามขึ้นเตือนให้ซื้อ ข้ามลงเตือนให้ขาย ทั้งชุด {hold.coins.length} เหรียญ ({hold.coins.map(coinText).join(" ")}) คุณกดซื้อขายเอง · เพิ่มแล้วยังไม่เตือนทันที รอข้ามครั้งถัดไป
+            </p>
+            <Button className="h-11 w-full" onClick={() => onAddHold(hold)} disabled={!!busy || full || allCoins >= MAX_ALL_COINS}>
+              {busy === "add:hold" ? <CircleNotch size={14} className="animate-spin" /> : <Plus size={14} />} เฝ้ากฎนี้
+            </Button>
+          </div>
+        )}
         {view.watches.length === 0 ? (
           <Empty icon={<Eye size={22} />} title="ยังไม่ได้เฝ้ากลยุทธ์ใด">เลือกจากรายการด้านล่าง</Empty>
         ) : (
           <ul className="space-y-2">
-            {view.watches.map((w) => (w.coins?.length ? (
+            {view.watches.map((w) => (w.btcHold ? (
+              <HoldCard key={w.id} w={w} now={now} busy={busy} onPause={(v) => onPause(w.id, v)} onRemove={() => onRemove(w.id)} />
+            ) : w.coins?.length ? (
               <BasketCard key={w.id} w={w} now={now} busy={busy} priceOf={priceOf} onPause={(v) => onPause(w.id, v)} onRemove={() => onRemove(w.id)} onRemoveCoin={(s) => onRemoveCoin(w.id, s)} />
             ) : (
               <WatchCard key={w.id} w={w} now={now} busy={busy} price={priceOf(w)} onPause={(v) => onPause(w.id, v)} onRemove={() => onRemove(w.id)} />

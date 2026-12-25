@@ -20,6 +20,9 @@ export const CRYPTO_INTERVAL: Interval = "4h";
 /** Start of the first test: two years back, on a whole day so later visits ask for the same bars */
 export const twoYearsAgo = () => Math.floor((Date.now() - 2 * YEAR) / 86_400_000) * 86_400_000;
 
+/** The period the tables worked out ahead cover */
+export const fiveYearsAgo = () => Math.floor((Date.now() - 5 * YEAR) / 86_400_000) * 86_400_000;
+
 /** What the pages started with before — written out for a device that relied on it, so nothing moves by itself */
 const OLD = { strategy: "supertrend", interval: "1h" as Interval, config: DEFAULT_CONFIG };
 

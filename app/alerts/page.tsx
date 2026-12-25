@@ -9,6 +9,7 @@ import { CircleNotch, LockKey, XCircle } from "@phosphor-icons/react";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { readHold, type BtcHold } from "@/lib/btc-hold";
 import { PRESETS_KEY, botPresetId, loadPresets, removePreset, type BotPreset } from "@/lib/trading/presets";
 import { MAX_WATCH_COINS, type AlertMarket, type AlertsView, type Delivery, type ServerStatus } from "@/lib/alerts/types";
 import { unitViews, type UnitView } from "@/lib/alerts/units";
@@ -41,6 +42,8 @@ interface Boot {
   wantMarket: AlertMarket;
   /** Coins the bot trades with it, when they are not the preset's own (…&coins=BTCUSDT,ETHUSDT) */
   wantCoins: string[];
+  /** Opened as /alerts?hold=<days>&coins=… from the "hold the set by BTC's line" page */
+  wantHold: BtcHold | null;
 }
 
 function Unlock({ busy, error, onSubmit }: { busy: boolean; error: string | null; onSubmit: (password: string) => void }) {
@@ -107,6 +110,7 @@ export default function AlertsPage() {
         status, statusError, origin: window.location.origin, support: pushSupport(),
         wantPreset: q.get("preset"), wantMarket: q.get("market") === "futures" ? "futures" : "spot",
         wantCoins: (q.get("coins") ?? "").split(",").filter((c) => /^[A-Z0-9]{5,20}$/.test(c)).slice(0, MAX_WATCH_COINS),
+        wantHold: q.has("hold") ? readHold(q.get("hold"), (q.get("coins") ?? "").split(","), MAX_WATCH_COINS) : null,
       });
       setPresets(loadPresets());
       setBotPreset(botPresetId());
@@ -282,7 +286,8 @@ export default function AlertsPage() {
                 <SchedulerStrip tick={view.tick} now={now} busy={busy === "check"} onCheck={() => void run("check", "check-now")} />
                 <ChannelsSection status={status} view={view} support={boot.support} permission={permission} busy={busy}
                   tgLink={tgLink} testResult={testResult} act={channelActions} />
-                <WatchesSection view={view} presets={shown} botPreset={botPreset} now={now} busy={busy} initialMarket={boot.wantMarket} highlight={boot.wantPreset}
+                <WatchesSection view={view} presets={shown} botPreset={botPreset} now={now} busy={busy} initialMarket={boot.wantMarket} highlight={boot.wantPreset} hold={boot.wantHold}
+                  onAddHold={(btcHold) => void run("add:hold", "watch-add", { btcHold })}
                   onAdd={(p, market) => void run(`add:${p.id}`, "watch-add", { preset: p, market })}
                   onDeletePreset={(id) => setPresets(removePreset(id))}
                   onPause={(id, paused) => void run(`pause:${id}`, "watch-pause", { id, paused })}

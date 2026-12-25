@@ -5,25 +5,31 @@
  * before it kept next to the current one and one tap to go back.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUUpLeft, CaretRight, Coins, LockSimple, SlidersHorizontal, SquaresFour, Warning } from "@phosphor-icons/react";
+import { ArrowUUpLeft, CaretRight, ChartLine, Coins, LockSimple, Question, SlidersHorizontal, SquaresFour, Warning } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
 import { Switch } from "@/components/ui/switch";
+import { onGrid, tradeEnds } from "@/lib/engine/backtest";
 import { BTC_WARM_DAYS } from "@/lib/engine/btc";
 import { normalizeHtf } from "@/lib/engine/htf";
 import { directionOf } from "@/lib/engine/indicators/position-machine";
 import { BTC_CAUTION, CALM_NOTE, costText, STOP_CAUTION, TUNE_CAUTION, withExtras } from "@/lib/engine/labels";
 import { engineOf, getIndicator, htfApplies, htfIndicator, htfWarmupBars, listIndicators, normalizeParams } from "@/lib/engine/registry";
-import { BTC_FILTER, HTF_LABELS, REAL_LONG_HOLD, REAL_SLIPPAGE, type BacktestConfig, type BacktestResult, type ExtraSets, type HtfInterval, type IndicatorDef, type Params, type TradeMode } from "@/lib/engine/types";
+import { BTC_FILTER, HTF_LABELS, REAL_LONG_HOLD, REAL_SLIPPAGE, type BacktestConfig, type BacktestResult, type ExtraSets, type HtfInterval, type IndicatorDef, type Params, type TimeGrid, type TradeMode } from "@/lib/engine/types";
 import { INTERVAL_MINUTES, type Interval, type KlineData } from "@/lib/types/kline";
 import { bigTrades, type BigTrades } from "../lib/big-trades";
 import { coinWins, WINS_PERIOD } from "../lib/coin-wins";
+import { fiveYearsAgo } from "../lib/defaults";
 import { filterForTimeframe, trendFilter } from "../lib/filter";
 import { fmtDays, toneClass } from "../lib/format";
+import { guideSetup, type GuidePick } from "../lib/guide";
+import { monthsOf } from "../lib/months";
 import { dialStep, hasDirection, styleOf, STYLES, withMode } from "../lib/styles";
 import { compare, differentPeriod, type Snapshot } from "../lib/try-history";
 import type { DataSource } from "../lib/use-kline-data";
 import { useHtfSets, type HtfWant } from "../lib/use-htf-data";
 import { previewKey, tfKey, toPreview, usePreviews, useTfPreviews, type Preview, type PreviewJob, type TfJob } from "../lib/use-previews";
+import { CompareBoard } from "./compare-board";
+import { GuideSheet } from "./guide-sheet";
 import { StyleIcon } from "./style-icon";
 import { StyleShelf } from "./style-shelf";
 import { CoinWins, PreviewNumbers, shortPct } from "./try-parts";
@@ -40,6 +46,8 @@ const COSTS = [
   { id: "spot", label: "+ ราคาเลื่อน", slip: REAL_SLIPPAGE, hold: 0 },
   { id: "futures", label: "+ ถือ Futures", slip: REAL_SLIPPAGE, hold: REAL_LONG_HOLD },
 ];
+/** Points of a money line on the board */
+const LINE_POINTS = 60;
 /** Fewer trades than this say little about a setup */
 const FEW_TRADES = 30;
 
@@ -96,6 +104,8 @@ interface Props {
   onSettings: () => void;
   /** Test this setup on 20 coins as one pot of money (in the lab) */
   onPot: () => void;
+  /** Hold a basket of coins only while BTC is above its long average (its own page) */
+  onBtcHold: () => void;
 }
 
 function Row({ title, hint, children }: { title: string; hint?: React.ReactNode; children: React.ReactNode }) {
@@ -209,7 +219,9 @@ export function TryPanel(props: Props) {
   /** Asked for on a chart with very many bars — for that data only */
   const [forced, setForced] = useState(0);
   const heavy = klines.length > AUTO_BARS && forced !== dataId;
-  const enabled = (near || shelfOpen) && !heavy && klines.length > 0;
+  const [boardOpen, setBoardOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const enabled = (near || shelfOpen || boardOpen) && !heavy && klines.length > 0;
 
   // ─── The setups behind the buttons ────────────────────────
   const engine = engineOf(def, params);
@@ -267,8 +279,22 @@ export function TryPanel(props: Props) {
 
   // Nearest things first: the dial and the trade settings, then the other styles
   const jobs = useMemo(() => [...setups.dial, ...(own ? [] : setups.stops), ...setups.filters, ...setups.modes, ...setups.money, ...setups.costs, ...setups.styles], [setups, own]);
-  const previews = usePreviews({ klines, sets, evalBars, token: `${dataId}|${klines.length}|${evalBars ?? ""}`, jobs, ready, enabled: enabled && !running });
-  const current = useMemo(() => (result && !running ? toPreview(result, undefined) : null), [result, running]);
+  // Every money line is read at the same times, so the lines can be laid over each other
+  const firstEval = klines.length ? klines[Math.max(0, klines.length - (evalBars ?? klines.length))].openTime : 0;
+  const lastOpen = klines.length ? klines[klines.length - 1].openTime : 0;
+  const tfMs = tfMinutes * 60_000;
+  const grid = useMemo<TimeGrid | undefined>(
+    () => (lastOpen > firstEval ? { start: firstEval, step: (lastOpen + tfMs - firstEval) / LINE_POINTS, n: LINE_POINTS } : undefined),
+    [firstEval, lastOpen, tfMs],
+  );
+  const holdLine = useMemo(() => {
+    if (!boardOpen || !grid) return [];
+    const part = klines.filter((k) => k.openTime >= grid.start);
+    const base = +part[0].close;
+    return Array.from(onGrid(part.map((k) => k.openTime), part.map((k) => (+k.close / base - 1) * 100), tfMs, grid));
+  }, [boardOpen, grid, klines, tfMs]);
+  const previews = usePreviews({ klines, sets, evalBars, grid, token: `${dataId}|${klines.length}|${evalBars ?? ""}`, jobs, ready, enabled: enabled && !running });
+  const current = useMemo(() => (result && !running ? toPreview(result, { ends: tradeEnds(result.trades) }) : null), [result, running]);
   const currentKey = previewKey({ indicatorId: def.id, params, config });
   const of = (j: PreviewJob, active: boolean) => (active && current ? current : previews[previewKey(j)]);
 
@@ -324,6 +350,14 @@ export function TryPanel(props: Props) {
     onShelf(false);
   };
   const wins = useMemo(() => Object.fromEntries(setups.styles.map((j) => [j.indicatorId, coinWins(j.indicatorId, j.params, j.config, interval)])), [setups.styles, interval]);
+  const months = useMemo(() => (shelfOpen
+    ? Object.fromEntries(setups.styles.map((j) => [j.indicatorId, j.indicatorId === def.id ? monthsOf(def.id, params, config, interval) : monthsOf(j.indicatorId, j.params, j.config, interval)]))
+    : {}), [shelfOpen, setups.styles, def.id, params, config, interval]);
+  const applyGuide = (g: GuidePick) => {
+    setGuideOpen(false);
+    // The period its numbers come from: a daily setup makes only a few trades a year
+    onApply({ strategyId: g.style, ...guideSetup(g), interval: g.tf, source: { kind: "range", start: fiveYearsAgo(), end: 0, toNow: true } });
+  };
   const winsNow = useMemo(() => coinWins(def.id, params, config, interval), [def.id, params, config, interval]);
   const cardWins = { ...wins, [def.id]: winsNow };
   const styleCards = STYLES.map((s) => ({ s, p: s.id === def.id ? previews[currentKey] ?? current ?? undefined : stylePreviews[s.id] }));
@@ -352,6 +386,11 @@ export function TryPanel(props: Props) {
       <Compare before={before} now={now} running={running} steps={props.steps} onUndo={props.onUndo} />
 
       <div className="space-y-4 pt-3">
+        <button type="button" onClick={() => setGuideOpen(true)} className="flex min-h-12 w-full items-center gap-3 rounded-lg border px-3 py-2 text-left hover:bg-muted/50">
+          <Question size={20} className="shrink-0 text-primary" />
+          <span className="min-w-0 flex-1 text-xs leading-snug"><b className="block text-[13px]">ตอบ 3 คำถาม แล้วเลือกให้</b><span className="text-muted-foreground">ยังไม่รู้จะเริ่มจากแบบไหน</span></span>
+          <CaretRight size={14} className="shrink-0 text-muted-foreground" />
+        </button>
         {few && (
           <p className="flex gap-1.5 text-xs leading-snug text-warn"><Warning size={14} className="mt-px shrink-0" />ช่วงนี้มีแค่ {result.totalTrades} ไม้ น้อยไปที่จะเชื่อผลได้ ลองย้อนหลังให้นานขึ้น</p>
         )}
@@ -386,9 +425,10 @@ export function TryPanel(props: Props) {
               );
             })}
           </div>
-          <button type="button" onClick={() => onShelf(true)} className="flex h-11 w-full items-center justify-center gap-1.5 rounded-lg border text-xs font-medium hover:bg-muted/50">
-            <SquaresFour size={15} /> ดูทุกสไตล์ พร้อมกฎซื้อขาย <CaretRight size={12} />
-          </button>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button type="button" onClick={() => onShelf(true)} className="flex h-11 items-center justify-center gap-1.5 rounded-lg border text-xs font-medium hover:bg-muted/50"><SquaresFour size={15} /> ดูการ์ดทุกสไตล์</button>
+            <button type="button" onClick={() => setBoardOpen(true)} className="flex h-11 items-center justify-center gap-1.5 rounded-lg border text-xs font-medium hover:bg-muted/50"><ChartLine size={15} /> เทียบเส้นเงิน</button>
+          </div>
         </Row>
 
         {style ? (
@@ -427,6 +467,10 @@ export function TryPanel(props: Props) {
             : <Note>ถือ Futures: Long จ่ายเฉลี่ยราว {REAL_LONG_HOLD}% ต่อวัน (5 ปี 20 เหรียญ) Spot ไม่ต้องจ่าย ส่วน Short เฉลี่ยเกือบศูนย์ บางช่วงได้รับ บางช่วงจ่าย จึงไม่คิดให้</Note>}
         </Row>
 
+        <button type="button" onClick={props.onBtcHold} className="flex min-h-12 w-full items-center gap-3 rounded-lg border px-3 py-2 text-left hover:bg-muted/50">
+          <span className="min-w-0 flex-1 text-xs leading-snug"><b className="block text-[13px]">ถือทั้งชุด เฉพาะตอน BTC ขาขึ้น</b><span className="text-muted-foreground">อีกแนวที่ไม่ใช้สไตล์ ดูแค่ BTC เทียบค่าเฉลี่ย 200 วัน</span></span>
+          <CaretRight size={14} className="shrink-0 text-muted-foreground" />
+        </button>
         <div className="flex items-center gap-3 border-t pt-3">
           <span className="min-w-0 flex-1 text-xs leading-snug text-muted-foreground">แถบเทาใต้กราฟ: ช่วงที่ค่าก่อนปรับถืออยู่</span>
           <Switch checked={props.showBefore} onChange={props.onShowBefore} aria-label="แสดงแถบเทียบก่อนปรับใต้กราฟ" />
@@ -436,8 +480,12 @@ export function TryPanel(props: Props) {
         </p>
       </div>
 
-      <StyleShelf open={shelfOpen} onClose={() => onShelf(false)} current={def.id} currentPreview={previews[currentKey] ?? current} previews={stylePreviews} wins={cardWins}
+      <StyleShelf open={shelfOpen} onClose={() => onShelf(false)} current={def.id} currentPreview={previews[currentKey] ?? current} previews={stylePreviews} wins={cardWins} months={months} klines={klines}
         where={`${symbol} · ${interval} · ${fmtDays(days)}`} onPick={pickStyle} onAll={props.onAllIndicators} allCount={listIndicators().length} />
+      <CompareBoard open={boardOpen} onClose={() => setBoardOpen(false)} current={def.id} previews={{ ...stylePreviews, ...(style ? { [def.id]: previews[currentKey] } : {}) }} wins={cardWins}
+        hold={holdLine} from={firstEval} to={lastOpen + tfMs} where={`${symbol} · ${interval} · ${fmtDays(days)}`} off={heavy} onForce={() => setForced(dataId)}
+        onPick={(id) => { pickStyle(id); setBoardOpen(false); }} />
+      <GuideSheet open={guideOpen} onClose={() => setGuideOpen(false)} onPick={applyGuide} blocked={source?.kind === "csv" ? "กราฟนี้มาจากไฟล์ CSV เลือกเหรียญจาก Binance ก่อนจึงจะใช้ได้" : null} />
     </div>
   );
 }

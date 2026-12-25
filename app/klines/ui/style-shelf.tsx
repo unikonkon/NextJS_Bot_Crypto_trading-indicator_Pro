@@ -3,14 +3,19 @@
 import { CaretRight, Check } from "@phosphor-icons/react";
 import { Sheet } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import type { KlineData } from "@/lib/types/kline";
+import type { MonthResult } from "../lib/months";
+import { MONTHS_COUNT, MONTHS_HOLD } from "../lib/months-data";
 import { STYLE_GROUPS, STYLES } from "../lib/styles";
 import type { Preview } from "../lib/use-previews";
 import { WINS_COINS, WINS_PERIOD } from "../lib/coin-wins";
-import { CoinWins, EquitySpark, PreviewNumbers } from "./try-parts";
+import { MonthBars } from "./month-bars";
+import { TradePicture } from "./trade-picture";
+import { CoinWins, EquitySpark, PreviewNumbers, shortPct } from "./try-parts";
 import { StyleIcon } from "./style-icon";
 
 /** The styles as picture cards, each with its result on the open chart under the current settings */
-export function StyleShelf({ open, onClose, current, currentPreview, previews, wins, where, onPick, onAll, allCount }: {
+export function StyleShelf({ open, onClose, current, currentPreview, previews, wins, months, klines, where, onPick, onAll, allCount }: {
   open: boolean;
   onClose: () => void;
   current: string;
@@ -19,6 +24,10 @@ export function StyleShelf({ open, onClose, current, currentPreview, previews, w
   previews: Record<string, Preview | undefined>;
   /** Coins out of 20 with a profit, per style id (null = not worked out for these settings) */
   wins: Record<string, number | null>;
+  /** Average rising / flat / falling month, per style id (null = not worked out for these settings) */
+  months: Record<string, MonthResult | null>;
+  /** Bars of the open chart, to draw the best and the worst trade on */
+  klines: KlineData[];
   /** "BTCUSDT · 4h · 2 ปี" */
   where: string;
   onPick: (id: string) => void;
@@ -26,6 +35,7 @@ export function StyleShelf({ open, onClose, current, currentPreview, previews, w
   onAll: () => void;
   allCount: number;
 }) {
+  const hasMonths = Object.values(months).some(Boolean);
   return (
     <Sheet open={open} onClose={onClose} title="เลือกสไตล์การเทรด" description={`ผลของแต่ละสไตล์บน ${where} ด้วยค่าที่ตั้งอยู่ตอนนี้`}
       footer={(
@@ -34,6 +44,18 @@ export function StyleShelf({ open, onClose, current, currentPreview, previews, w
         </button>
       )}>
       <div className="space-y-5 px-4 py-4">
+        <details className="rounded-xl border px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+          <summary className="cursor-pointer font-medium text-foreground">วิธีอ่านการ์ด</summary>
+          <ul className="mt-1.5 list-disc space-y-1 pl-4">
+            <li>ภาพคือไม้จริงบนกราฟที่เปิดอยู่: ซ้ายได้มากสุด ขวาเสียมากสุด สามเหลี่ยม = เปิดไม้ วงกลม = ปิดไม้</li>
+            {hasMonths && (
+              <li>
+                สามช่องล่าง = ได้หรือเสียเฉลี่ยต่อเดือนของ 20 เหรียญ ในเดือนที่ราคาขึ้นเกิน 10% ({MONTHS_COUNT[0]} เดือน) ขยับไม่ถึง 10% ({MONTHS_COUNT[1]}) และลงเกิน 10% ({MONTHS_COUNT[2]})
+                {" "}ถ้าถือเหรียญเฉยๆ ได้ {MONTHS_HOLD.map((v) => shortPct(v)).join(" / ")} คิดแบบไม่ตั้งจุดตัดขาดทุน ลงเงินเต็มจำนวน หักค่าธรรมเนียมและราคาเลื่อนแล้ว
+              </li>
+            )}
+          </ul>
+        </details>
         {STYLE_GROUPS.map((g) => (
           <section key={g.id} aria-label={g.label}>
             <h3 className="mb-2 text-sm font-semibold">{g.label} <span className="ml-1 text-xs font-normal text-muted-foreground">{g.hint}</span></h3>
@@ -60,6 +82,13 @@ export function StyleShelf({ open, onClose, current, currentPreview, previews, w
                         </span>
                         <EquitySpark values={p?.spark} />
                       </span>
+                      {p?.ends && (
+                        <span className="mt-2 grid grid-cols-2 gap-1.5">
+                          <TradePicture klines={klines} trade={p.ends.best} label="ไม้ดีสุด" />
+                          <TradePicture klines={klines} trade={p.ends.worst} label="ไม้แย่สุด" />
+                        </span>
+                      )}
+                      {months[s.id] && <span className="mt-1.5 block"><MonthBars m={months[s.id]!} /></span>}
                       <span className="mt-1.5 block text-xs leading-snug text-muted-foreground">
                         เหมาะกับ {s.good} · ระวัง {s.bad}
                       </span>

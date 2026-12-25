@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isRuined } from "@/lib/engine/backtest";
-import type { BacktestConfig, BacktestStats, ExtraSets, Params } from "@/lib/engine/types";
+import type { BacktestConfig, BacktestStats, ExtraSets, Params, TimeGrid, TradeEnds } from "@/lib/engine/types";
 import { AbortedError, BacktestPool } from "@/lib/engine/worker/pool";
 import type { Interval, KlineData } from "@/lib/types/kline";
 import { loadBacktest, type BacktestSpan } from "./backtest-load";
@@ -23,14 +23,18 @@ export interface Preview {
   winRate: number;
   ruined: boolean;
   spark?: number[];
+  /** Equity at the times of the grid asked for, % — comparable point by point with the other previews */
+  line?: number[];
+  /** Best and worst trade */
+  ends?: TradeEnds;
   /** Could not be tested (not enough bars, invalid settings) — the numbers are 0 */
   error?: string;
 }
 
 export const previewKey = (j: PreviewJob) => `${j.indicatorId}|${JSON.stringify(j.params)}|${JSON.stringify(j.config)}`;
 
-export const toPreview = (r: BacktestStats, spark?: number[]): Preview => ({
-  ret: r.totalReturnPct, dd: r.maxDrawdownPct, trades: r.totalTrades, winRate: r.winRate, ruined: isRuined(r), spark,
+export const toPreview = (r: BacktestStats, more: Pick<Preview, "spark" | "line" | "ends"> = {}): Preview => ({
+  ret: r.totalReturnPct, dd: r.maxDrawdownPct, trades: r.totalTrades, winRate: r.winRate, ruined: isRuined(r), ...more,
 });
 const failed = (err: unknown): Preview => ({ ret: 0, dd: 0, trades: 0, winRate: 0, ruined: false, error: err instanceof Error ? err.message : String(err) });
 
@@ -62,12 +66,14 @@ export function usePreviews(p: {
   klines: KlineData[];
   sets: ExtraSets<KlineData[]>;
   evalBars?: number;
+  /** Times to read every equity curve at (goes with the bars, so with `token`) */
+  grid?: TimeGrid;
   token: string;
   jobs: PreviewJob[];
   ready: (j: PreviewJob) => boolean;
   enabled: boolean;
 }): Record<string, Preview> {
-  const { klines, sets, evalBars, token, jobs, ready, enabled } = p;
+  const { klines, sets, evalBars, grid, token, jobs, ready, enabled } = p;
   const [store, setStore] = useState<Store>({ token: "", map: EMPTY });
   const [old, setOld] = useState<Store>({ token: "", map: EMPTY });
   /** What is done already, read without re-running the effect at every single result */
@@ -112,8 +118,8 @@ export function usePreviews(p: {
       setStore(doneRef.current);
     };
     for (const j of todo) {
-      w.run({ ...j, full: false, evalBars }, ctrl.signal)
-        .then((r) => toPreview(r, r.spark), (err) => { if (err instanceof AbortedError) throw err; return failed(err); })
+      w.run({ ...j, full: false, evalBars, grid, ends: true }, ctrl.signal)
+        .then((r) => toPreview(r, { spark: r.spark, line: r.onGrid ? Array.from(r.onGrid) : undefined, ends: r.ends }), (err) => { if (err instanceof AbortedError) throw err; return failed(err); })
         .then((r) => {
           if (ctrl.signal.aborted) return;
           batch[previewKey(j)] = r;
@@ -126,7 +132,7 @@ export function usePreviews(p: {
       if (timer) { clearTimeout(timer); doneRef.current = { token, map: { ...doneRef.current.map, ...batch } }; }
       ctrl.abort();
     };
-  }, [enabled, klines, sets, evalBars, token, jobs, ready]);
+  }, [enabled, klines, sets, evalBars, grid, token, jobs, ready]);
 
   return useMemo(() => (store.token === token ? { ...old.map, ...store.map } : store.map), [store, old, token]);
 }

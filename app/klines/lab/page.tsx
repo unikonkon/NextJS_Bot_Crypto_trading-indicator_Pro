@@ -9,7 +9,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  BookmarkSimple, CaretDown, ChartLine, Check, CircleNotch, Clock, ClockCounterClockwise, Database, FileCsv, Funnel, GearSix,
+  BookmarkSimple, CaretDown, CaretRight, ChartLine, Check, CircleNotch, Clock, ClockCounterClockwise, Database, FileCsv, Funnel, GearSix,
   Lightning, ListBullets, Play, Plus, SlidersHorizontal, Stop, Target, Trash, Warning, X,
 } from "@phosphor-icons/react";
 import type { CsvFileInfo } from "@/app/api/dataShowUI/route";
@@ -447,6 +447,10 @@ export default function LabPage() {
                 </button>
               ))}
             </div>
+            <Link href="/klines/lab/btc" className="flex min-h-11 items-center gap-2 border px-2.5 py-1.5 hover:border-primary">
+              <span className="min-w-0 flex-1"><span className="block text-[11px] font-medium">ถือทั้งชุดตามเส้น BTC</span><span className="block text-[10px] text-muted-foreground">ถือ 20 เหรียญเฉพาะตอน BTC เหนือค่าเฉลี่ย 200 วัน</span></span>
+              <CaretRight size={13} className="shrink-0 text-muted-foreground" />
+            </Link>
           </div>
 
           <Step n={1} title="ข้อมูลที่ใช้ทดสอบ" open={open === 1} onToggle={() => setOpen(open === 1 ? null : 1)}

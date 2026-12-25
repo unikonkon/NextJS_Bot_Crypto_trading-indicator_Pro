@@ -1,4 +1,4 @@
-import { onGrid, runBacktest, runExposure, splitStats, toSummary } from "./backtest";
+import { onGrid, runBacktest, runExposure, splitStats, toSummary, tradeEnds } from "./backtest";
 import { normalizeHtf } from "./htf";
 import { fillNotes } from "./notes";
 import { ComputeCache, engineOf, getIndicator, normalizeParams, planRun } from "./registry";
@@ -16,6 +16,8 @@ export interface RunJob {
   splitAt?: number;
   /** Summaries only: also return the equity curve at these times (`onGrid`) */
   grid?: TimeGrid;
+  /** Summaries only: also return the best and the worst trade */
+  ends?: boolean;
 }
 
 export type JobOutput = BacktestResult | BacktestSummary;
@@ -59,5 +61,6 @@ export function runJob(cache: ComputeCache, job: RunJob): JobOutput {
   const summary = toSummary(result);
   if (job.splitAt !== undefined) summary.parts = splitStats(bars, result, job.splitAt);
   if (job.grid) summary.onGrid = onGrid(bars.time, result.equityCurve, ctx.tfMinutes * 60_000, job.grid);
+  if (job.ends) summary.ends = tradeEnds(result.trades);
   return summary;
 }

@@ -1,4 +1,5 @@
 /** Text of a notification (same for Web Push and Telegram) */
+import type { HoldNow } from "@/lib/btc-hold";
 import type { Side } from "@/lib/engine/types";
 import { getIndicator } from "@/lib/engine/registry";
 import { trailLevel } from "@/lib/trading/live";
@@ -105,6 +106,23 @@ export function failureMessage(w: AlertWatch, error: string): AlertMessage {
 /** Lines of coins in one notification: a phone shows a few, and a push message may not be larger than 4 KB */
 const MAX_LINES = 8;
 const coinText = (symbol: string) => symbol.replace(/USDT$/, "");
+
+/** BTC crossed the line that decides for a whole set of coins */
+export function holdMessage(w: AlertWatch, now: HoldNow): AlertMessage {
+  const { length, coins } = w.btcHold!;
+  const names = coins.map(coinText);
+  return {
+    title: `BTCUSDT 1d · ${now.above ? "ขึ้นเหนือ" : "ลงต่ำกว่า"}เส้น ${length} วัน`,
+    body: [
+      watchName(w),
+      now.above ? `🟢 กฎนี้ให้ซื้อทั้งชุด ${coins.length} เหรียญ เหรียญละเท่ากัน` : `🔴 กฎนี้ให้ขายทั้งชุด ${coins.length} เหรียญ ถือเงินสด`,
+      `BTC ปิดที่ ${fmtPrice(now.close)} · เส้นอยู่ที่ ${fmtPrice(now.line)} (${fmtSigned(now.gap)})`,
+      names.length > MAX_LINES ? `${names.slice(0, MAX_LINES).join(" ")} และอีก ${names.length - MAX_LINES}` : names.join(" "),
+    ].join("\n"),
+    tag: `${w.id}-${now.day.time}`,
+    path: "/alerts",
+  };
+}
 
 /** Several coins of one basket in the same round: a single notification, a line per coin */
 export function basketMessage(w: AlertWatch, signals: { unit: AlertWatch; event: WatchEvent }[], errors: { unit: AlertWatch; error: string }[]): AlertMessage {

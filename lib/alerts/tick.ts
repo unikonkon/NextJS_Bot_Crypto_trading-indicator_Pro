@@ -4,8 +4,9 @@
  * Called every minute through /api/alerts/cron — most rounds find nothing due and end after one read.
  * Server only.
  */
+import type { HoldNow } from "@/lib/btc-hold";
 import { blankState, evaluateWatch, watchBlocker, type WatchEvent } from "./evaluate";
-import { basketMessage, failureMessage, signalData, signalMessage, type AlertMessage } from "./message";
+import { basketMessage, failureMessage, holdMessage, signalData, signalMessage, type AlertMessage } from "./message";
 import { deliver } from "./notify";
 import { K, appendLog, asStates, asWatches, kvGet, kvLock, kvSet, kvUnlock } from "./store";
 import { NO_STATS, type AlertLog, type AlertWatch, type LogSignal, type WatchState } from "./types";
@@ -36,10 +37,11 @@ export interface TickResult {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
-interface TickEvent { unit: AlertWatch; signal?: WatchEvent; error?: string }
+interface TickEvent { unit: AlertWatch; signal?: WatchEvent; crossed?: HoldNow; error?: string }
 
 /** What one watch has to say after a round: a coin's own message, or one message for several coins of its basket */
 function messageOf(watch: AlertWatch, events: TickEvent[]): AlertMessage {
+  if (events[0].crossed) return holdMessage(events[0].unit, events[0].crossed);
   const signals = events.flatMap((e) => (e.signal ? [{ unit: e.unit, event: e.signal }] : []));
   if (events.length > 1) return basketMessage(watch, signals, events.flatMap((e) => (e.error ? [{ unit: e.unit, error: e.error }] : [])));
   return signals.length ? signalMessage(signals[0].unit, signals[0].event) : failureMessage(events[0].unit, events[0].error ?? "");
@@ -93,6 +95,7 @@ export async function runTick(origin: string, opts: { only?: string; force?: boo
         states[watch.id] = r.state;
         out.checked++;
         if (r.event) events.push({ unit: watch, signal: r.event });
+        if (r.crossed) events.push({ unit: watch, crossed: r.crossed });
       } catch (err) {
         const text = err instanceof Error ? err.message : String(err);
         const fails = (prev?.fails ?? 0) + 1;
@@ -125,6 +128,11 @@ export async function runTick(origin: string, opts: { only?: string; force?: boo
       const sent = await deliver(messageOf(watch, mine), origin);
       // The history keeps one entry per coin, so an entry finds its exit
       for (const e of mine) {
+        if (e.crossed) {
+          const msg = holdMessage(e.unit, e.crossed);
+          logs.push({ id: uid(), time: Date.now(), kind: "signal", title: msg.title, body: msg.body, watchId: e.unit.id, above: e.crossed.above, sent });
+          continue;
+        }
         const msg = e.signal ? signalMessage(e.unit, e.signal) : failureMessage(e.unit, e.error ?? "");
         const signal: LogSignal | null = e.signal ? signalData(e.unit, e.signal) : null;
         logs.push({ id: uid(), time: Date.now(), kind: signal ? "signal" : "error", title: msg.title, body: msg.body, watchId: e.unit.id, ...(signal ? { signal } : {}), sent });
