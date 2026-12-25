@@ -431,4 +431,13 @@ export interface BacktestSummary extends BacktestStats, RunInfo {
   spark: number[];
   /** The same run cut at `RunJob.splitAt`: `a` = before it (settings are chosen on it), `b` = after it (they are checked on it) */
   parts?: { a: PartStats; b: PartStats };
+  /** The equity curve read at the times of `RunJob.grid`, % */
+  onGrid?: Float32Array;
+}
+
+/** Points in time shared by several backtests: `n` steps of `step` ms after `start` (the last one = the end of the data) */
+export interface TimeGrid {
+  start: number;
+  step: number;
+  n: number;
 }

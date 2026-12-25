@@ -10,14 +10,15 @@ import type { Interval, KlineData } from "@/lib/types/kline";
 import { normalizeHtf } from "@/lib/engine/htf";
 import { getIndicator, htfWarmupBars, normalizeParams } from "@/lib/engine/registry";
 import type { RunJob } from "@/lib/engine/runner";
-import { HTF_MINUTES, type BacktestConfig, type BacktestSummary, type ExtraSets, type HtfInterval, type Params } from "@/lib/engine/types";
+import { HTF_MINUTES, type BacktestConfig, type BacktestSummary, type ExtraSets, type HtfInterval, type Params, type TimeGrid } from "@/lib/engine/types";
 import { AbortedError, BacktestPool } from "@/lib/engine/worker/pool";
 import { loadBtcBars } from "../../lib/backtest-load";
 import { loadCsvFile, loadHtfBars } from "../../lib/batch";
 import { fetchKlinesRange, normalizeKlines } from "../../lib/kline-fetch";
 import { isKeepEnabled, loadRangeStored } from "../../lib/kline-store";
 import { datasetsOf, LAB_MAX_SET_RUNS, recordSpeed, resolveWindow, runsOf, shapeOf, strategyIds, usesStore, workOf, type LabPlan, type LabShape } from "./plan";
-import { getRun, keepSparks, newRunId, putRows, putRun, toRow, type LabDatasetState, type LabRow, type LabRun } from "./store";
+import { holdCurve, potGrid, potKey, potTfs, type PotCurves } from "./pot";
+import { getRun, keepSparks, newRunId, putPot, putRows, putRun, toRow, type LabDatasetState, type LabRow, type LabRun } from "./store";
 import { stopSets, tunePlan, TUNE_SPLIT, typicalRangePct } from "./tune";
 
 /** 2017-01-01 UTC — Binance has no klines before 2017 */
@@ -96,7 +97,7 @@ interface LabJob {
  * Every backtest of one dataset: strategy × parameter set × Stop Loss / Take Profit set × (unfiltered + each filter).
  * Ordered so the backtests sharing a parameter set follow each other — the workers compute the indicator once for them.
  */
-function jobsOf(run: LabRun, ds: LabDatasetState, splitAt: number | undefined): LabJob[] {
+function jobsOf(run: LabRun, ds: LabDatasetState, splitAt: number | undefined, grid: TimeGrid | undefined): LabJob[] {
   const out: LabJob[] = [];
   const shape = shapeOfRun(run);
   run.strategies.forEach((s, k) => {
@@ -105,7 +106,7 @@ function jobsOf(run: LabRun, ds: LabDatasetState, splitAt: number | undefined): 
     sets.forEach((params, p) => {
       stops.forEach((stop, x) => {
         const config = stop && x > 0 ? { ...run.config, stopLoss: stop.sl, takeProfit: stop.tp } : run.config;
-        const base: RunJob = { indicatorId: s, params, config, full: false, ...(splitAt ? { splitAt } : {}) };
+        const base: RunJob = { indicatorId: s, params, config, full: false, ...(splitAt ? { splitAt } : {}), ...(grid && !p && !x ? { grid } : {}) };
         out.push({ job: base, s, f: null, p, x });
         for (const f of ds.pairs) {
           const [id, tf] = f.split("@");
@@ -171,7 +172,8 @@ async function execute(first: LabRun, c: AbortController) {
           ? stopSets(run.plan.stopKinds, run.plan.stopDepth, run.config, typicalRangePct(klines))
           : undefined;
         ds = { ...ds, stops: tried, split: splitAt ? { index: splitAt, time: klines[splitAt].openTime } : undefined };
-        const jobs = jobsOf(run, ds, splitAt);
+        const grid = run.pot && run.pot !== "big" && potTfs(run.datasets).includes(ds.interval) ? run.pot : undefined;
+        const jobs = jobsOf(run, ds, splitAt, grid);
 
         at({ stage: "filter", loaded: klines.length });
         const sets = await loadFilterBars(run, ds, klines, tfMs);
@@ -189,6 +191,11 @@ async function execute(first: LabRun, c: AbortController) {
 
         const rows: LabRow[] = keepSparks(outs.map((o, k) => toRow(jobs[k].s, jobs[k].f, o as BacktestSummary | Error, jobs[k].p, jobs[k].x)));
         await putRows(run.id, ds.key, rows);
+        if (grid) {
+          const pot: PotCurves = { hold: holdCurve(klines, tfMs, grid), curves: {} };
+          outs.forEach((o, k) => { if (!(o instanceof Error) && "onGrid" in o && o.onGrid) pot.curves[potKey(jobs[k].s, jobs[k].f)] = o.onGrid; });
+          await putPot(run.id, ds.key, pot);
+        }
         const last = klines[klines.length - 1];
         await save({
           datasets: setDataset(i, {
@@ -249,10 +256,12 @@ export async function startLabRun(plan: LabPlan, ctx: LabContext): Promise<strin
   if (largest > LAB_MAX_SET_RUNS) {
     throw new Error(`ชุดข้อมูลหนึ่งมี ${largest.toLocaleString()} รอบ เกิน ${LAB_MAX_SET_RUNS.toLocaleString()} — ลดจำนวนกลยุทธ์ ระดับความละเอียด หรือตัวกรอง`);
   }
+  const pot = potGrid(window, datasets, strategies.length);
   const run: LabRun = {
     id: newRunId(), createdAt: now, updatedAt: now, plan, window, strategies, params, config,
     ...(tuning ? { shape, split: TUNE_SPLIT } : {}),
     ...(variants ? { variants } : {}),
+    ...(pot ? { pot } : {}),
     datasets, status: "running",
     runs: datasets.reduce((n, d) => n + runsOf(shape, d.pairs.length), 0),
   };

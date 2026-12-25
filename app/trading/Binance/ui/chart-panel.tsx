@@ -23,7 +23,7 @@ const DOWN = "#ef4444";
  * moves with every price check.
  */
 export function ChartPanel({ bot }: { bot: Bot }) {
-  const { chart, evalInfo: ev, preset, position: pos, settings: s, setSettings, running, busy, error, loaded, preview, unrealized, price } = bot;
+  const { chart, evalInfo: ev, preset, viewing: symbol, position: pos, settings: s, setSettings, running, busy, error, loaded, preview, unrealized, price } = bot;
   const open = s.showChart;
   const isDesktop = useMediaQuery("(min-width: 1024px)", true);
   const [showTrades, setShowTrades] = useLocalState("trading.chartTrades", true);
@@ -61,13 +61,13 @@ export function ChartPanel({ bot }: { bot: Bot }) {
   // The bot's real position: entry and stop levels
   const trail = unrealized?.trail ?? null;
   const lines = useMemo<ChartPriceLine[]>(() => {
-    if (!pos || !preset || pos.symbol !== preset.symbol) return [];
+    if (!pos || pos.symbol !== symbol) return [];
     const out: ChartPriceLine[] = [{ price: pos.entryPrice, color: pos.side === "long" ? UP : DOWN, title: `บอทเข้า ${pos.side === "long" ? "Long" : "Short"}` }];
     if (pos.stops?.sl != null) out.push({ price: pos.stops.sl, color: DOWN, title: "Stop Loss" });
     if (pos.stops?.tp != null) out.push({ price: pos.stops.tp, color: UP, title: "Take Profit" });
     if (trail != null) out.push({ price: trail, color: "#f59e0b", title: "Trailing" });
     return out;
-  }, [pos, preset, trail]);
+  }, [pos, symbol, trail]);
 
   // Load the chart as soon as a strategy is selected (no API key needed) — once; errors wait for a manual retry
   const wantLoad = loaded && open && !!preset && !running && !ev && !busy && !error;
@@ -84,7 +84,7 @@ export function ChartPanel({ bot }: { bot: Bot }) {
       title={<span className="flex flex-wrap items-baseline gap-x-2">
         กราฟราคา + Indicator
         {preset && <span className="text-[11px] font-normal text-muted-foreground">
-          {preset.symbol} · {preset.interval}{last !== null && <> · <b className="tabular-nums text-foreground">{fmtPrice(last)}</b></>}
+          {symbol} · {preset.interval}{last !== null && <> · <b className="tabular-nums text-foreground">{fmtPrice(last)}</b></>}
         </span>}
       </span>}
       desc={open ? (def ? `${def.name} — คำนวณจากแท่งที่ปิดแล้วชุดเดียวกับที่บอทใช้ตัดสินใจ` : "เลือกกลยุทธ์เพื่อดูกราฟ") : undefined}
@@ -121,7 +121,7 @@ export function ChartPanel({ bot }: { bot: Bot }) {
               evalBars={synced ? ev.evalBars : undefined}
               extraOverlays={synced ? ev.chart.overlays : undefined}
               extraPanes={htfPanes}
-              fitKey={`${preset.symbol}|${preset.interval}`}
+              fitKey={`${symbol}|${preset.interval}`}
               liveBar={liveBar}
               priceLines={lines}
               hideEndExit

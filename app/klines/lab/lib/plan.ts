@@ -68,11 +68,14 @@ export interface LabPlan {
   override: LabOverride | null;
 }
 
+/** The same start as the chart page: 4-hour candles, two years, every run with and without the daily trend filter */
 export const DEFAULT_PLAN: LabPlan = {
-  source: "binance", coins: ["BTCUSDT"], tfs: ["5m", "15m", "1h"], files: [], period: "1y", from: "", to: "",
-  pick: "scope", scope: "all", ids: [], filterOn: false, filters: HTF_CHOICES.map((c) => c.id), htfTfs: ["1d", "3d", "1w"],
+  source: "binance", coins: ["BTCUSDT"], tfs: ["4h"], files: [], period: "2y", from: "", to: "",
+  pick: "scope", scope: "all", ids: [], filterOn: true, filters: ["ema_cross"], htfTfs: ["1d"],
   tuneOn: false, tuneDepth: "normal", stopsOn: false, stopKinds: ["atr"], stopDepth: "normal", override: null,
 };
+/** What the lab started with before: short candles (the ones that lost most to fees) and no filter */
+const OLD_DEFAULT: Partial<LabPlan> = { tfs: ["5m", "15m", "1h"], period: "1y", filterOn: false, filters: HTF_CHOICES.map((c) => c.id), htfTfs: ["1d", "3d", "1w"] };
 
 /** The "find better settings" steps as other pages must leave them: a plan sent to the lab runs plain unless it says otherwise */
 export const NO_TUNING = { tuneOn: false, stopsOn: false } as const;
@@ -283,6 +286,24 @@ export function sendToLab(patch: Partial<LabPlan> | ((cur: LabPlan) => Partial<L
     window.localStorage.setItem(PLAN_KEY, JSON.stringify({ ...cur, ...NO_TUNING, ...(typeof patch === "function" ? patch(cur) : patch) }));
   } catch {
     /* storage blocked — the lab opens with its last plan */
+  }
+}
+
+/**
+ * Before the plan is read: one that still has the timeframes, period and filters the lab used to start with was
+ * never set up — it moves to the new start. Coins and strategies picked on it stay.
+ */
+export function preparePlan() {
+  try {
+    const raw = window.localStorage.getItem(PLAN_KEY);
+    if (!raw) return;
+    const cur = JSON.parse(raw) as Partial<LabPlan>;
+    const keys = Object.keys(OLD_DEFAULT) as (keyof LabPlan)[];
+    if (!keys.every((k) => JSON.stringify(cur[k]) === JSON.stringify(OLD_DEFAULT[k]))) return;
+    const next = Object.fromEntries(keys.map((k) => [k, DEFAULT_PLAN[k]]));
+    window.localStorage.setItem(PLAN_KEY, JSON.stringify({ ...cur, ...next }));
+  } catch {
+    /* storage blocked — the lab opens with its built-in plan */
   }
 }
 

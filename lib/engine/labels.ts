@@ -2,6 +2,8 @@ import type { BacktestConfig } from "./types";
 
 export const CALM_LABEL = "ลงเงินน้อยลงตอนแกว่งแรง";
 export const BTC_LABEL = "ดู BTC ด้วย";
+/** What our own tests said about the BTC filter: 20 coins, 14 styles — it is not a sure improvement */
+export const BTC_CAUTION = "ไม่ได้ช่วยทุกช่วง: 5 ปีหลัง การทดสอบที่ได้กำไรเพิ่มจาก 41 เป็น 56 ใน 100 ครั้ง แต่ปี 2021 (เม.ย. ถึง ธ.ค.) กลับลดจาก 52 เหลือ 42";
 
 /**
  * Set the money / BTC options. An option that is off is left out, always in the same order, so a setup compares

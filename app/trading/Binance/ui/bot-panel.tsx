@@ -3,7 +3,7 @@
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import Link from "next/link";
 import {
-  ArrowRight, BellRinging, ChartLineUp, CircleNotch, Clock, Flask, Funnel, Lightning, MagnifyingGlass, Play, Robot, SpeakerHigh, Stop, Trash,
+  ArrowRight, BellRinging, ChartLineUp, CircleNotch, Clock, Flask, Funnel, Lightning, MagnifyingGlass, Play, Plus, Robot, SpeakerHigh, Stop, Trash,
   TrendDown, TrendUp, Warning, X,
 } from "@phosphor-icons/react";
 import { Button } from "@/components/ui/button";
@@ -13,13 +13,15 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { getIndicator, normalizeParams } from "@/lib/engine/registry";
 import { normalizeHtf } from "@/lib/engine/htf";
-import { extrasText } from "@/lib/engine/labels";
+import { BTC_CAUTION, extrasText } from "@/lib/engine/labels";
 import { HTF_LABELS, type StopRule } from "@/lib/engine/types";
 import type { BotPreset } from "@/lib/trading/presets";
 import { presetBlocker, presetDirection } from "@/lib/trading/live";
 import { fmtPct, fmtPrice, toneClass } from "@/app/klines/lib/format";
 import { pushSupport, type PushSupport } from "@/app/alerts/lib/client";
-import { CLOSE_REASON_LABEL, type Bot, type BotLog } from "../lib/use-bot";
+import { SymbolPicker } from "@/app/klines/ui/symbol-picker";
+import { WINS_COINS } from "@/app/klines/lib/coin-wins";
+import { CLOSE_REASON_LABEL, coinOf, MAX_COINS, pickPreset, unrealizedOf, type Bot, type BotLog, type BotPosition } from "../lib/use-bot";
 import { playTone, unlockAudio, type BotAlerts } from "../lib/use-bot-alerts";
 import { Empty, Field, Notice, Section, Stat, fmtCountdown, fmtQty, fmtTime, fmtUsd, selectClass } from "./parts";
 import { ChartPanel } from "./chart-panel";
@@ -59,7 +61,7 @@ function PresetCard({ p, selected, disabled, onPick, onRemove }: {
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold">{def?.name ?? p.indicatorName}</p>
             <p className="text-[11px] text-muted-foreground">
-              <b className="text-foreground">{p.symbol}</b> · {p.interval} · {MODE_TEXT[dir]}
+              <b className="text-foreground">{p.coins && p.coins.length > 1 ? `${p.coins.length} เหรียญ` : p.symbol}</b> · {p.interval} · {MODE_TEXT[dir]}
               {htf.enabled && <> · <Funnel size={10} className="inline" /> {getIndicator(htf.indicator)?.name ?? htf.indicator} {HTF_LABELS[htf.interval]}</>}
               {extrasText(p.config).map((x) => ` · ${x}`)}
             </p>
@@ -123,19 +125,79 @@ function PresetDetail({ p }: { p: BotPreset }) {
           <span className="text-muted-foreground">เงินต่อไม้</span>
           <span className="text-right">{p.config.sizing === "calm" ? "น้อยลงตอนแกว่งแรง" : "เต็มจำนวนที่ตั้ง"}</span>
         </div>
+        {p.config.btcFilter && <p className="flex gap-1.5 border-t pt-2 leading-snug text-amber-600 dark:text-amber-400"><Warning size={13} className="mt-px shrink-0" /><span>ดู BTC ด้วย: {BTC_CAUTION}</span></p>}
       </div>
     </details>
   );
 }
 
 // ─── Status ───────────────────────────────────────────────────
+/** What the bot holds of one coin, with the ways to end it */
+function PositionDetail({ bot, pos }: { bot: Bot; pos: BotPosition }) {
+  const { running, busy, settings } = bot;
+  const price = bot.views[pos.symbol]?.price ?? null;
+  const unrealized = unrealizedOf(pos, price, settings.leverage);
+  const looked = running && !bot.views[pos.symbol]?.paused;
+  return (
+    <>
+      {unrealized && (
+        <p className="flex flex-wrap items-baseline gap-x-3 border-t px-4 py-3 tabular-nums">
+          <span className={cn("text-4xl font-bold leading-none", toneClass(unrealized.pct))}>{fmtPct(unrealized.pct)}</span>
+          <span className={cn("text-sm font-semibold", toneClass(unrealized.usdt))}>{unrealized.usdt >= 0 ? "+" : ""}{fmtUsd(unrealized.usdt)} USDT</span>
+          <span className="text-xs text-muted-foreground">ยังไม่ปิด</span>
+        </p>
+      )}
+      <div className="grid grid-cols-2 gap-px border-t bg-border sm:grid-cols-4">
+        <Stat label="จำนวน" value={`${fmtQty(pos.qty)}`} sub={pos.symbol} />
+        <Stat label="ราคาเข้า" value={fmtPrice(pos.entryPrice)} sub={fmtTime(pos.entryTime)} />
+        <Stat label="ราคาตอนนี้" value={price !== null ? fmtPrice(price) : "—"} />
+        <Stat label="กำไร/ขาดทุน (ยังไม่ปิด)"
+          value={unrealized ? `${unrealized.usdt >= 0 ? "+" : ""}${fmtUsd(unrealized.usdt)} USDT` : "—"}
+          sub={unrealized ? fmtPct(unrealized.pct) : undefined}
+          valueClass={unrealized ? toneClass(unrealized.usdt) : undefined} />
+      </div>
+      {pos.stops && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 border-t px-4 py-2 text-[11px] tabular-nums">
+          {pos.stops.sl !== null && <span>Stop Loss <b className="text-red-500">{fmtPrice(pos.stops.sl)}</b></span>}
+          {pos.stops.tp !== null && <span>Take Profit <b className="text-emerald-500">{fmtPrice(pos.stops.tp)}</b></span>}
+          {unrealized?.trail != null && <span>Trailing <b className="text-amber-500">{fmtPrice(unrealized.trail)}</b></span>}
+        </div>
+      )}
+      <div className="space-y-2 border-t px-4 py-3">
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="lg" className="h-11 flex-1 text-sm" onClick={() => void bot.closeNow(pos.symbol)} disabled={!!busy}>
+            <X size={14} weight="bold" /> ปิดสถานะตอนนี้
+          </Button>
+          {!looked && (
+            <Button variant="ghost" size="lg" className="h-11" onClick={() => bot.forgetPosition(pos.symbol)} disabled={!!busy}
+              title="ใช้เมื่อปิดสถานะเองที่ Binance แล้ว — บอทจะลืมสถานะนี้โดยไม่ส่งคำสั่ง">
+              ล้างสถานะ (ไม่ส่งคำสั่ง)
+            </Button>
+          )}
+        </div>
+        {looked && unrealized && unrealized.pct > 0 && (
+          <p className="text-[11px] leading-snug text-muted-foreground">กำไรของกลยุทธ์มักมาจากไม้ใหญ่ไม่กี่ไม้ รีบขายไม้ที่กำลังกำไรเอง ผลรวมจะไม่เหมือนที่ทดสอบ</p>
+        )}
+      </div>
+    </>
+  );
+}
+
 function StatusHero({ bot, now }: { bot: Bot; now: number }) {
-  const { running, phase, position: pos, unrealized, price, busy, error, nextBarAt, lastCheck, settings } = bot;
-  const tone = !running ? "idle" : pos ? (pos.side === "long" ? "long" : "short") : "wait";
+  const { running, phase, positions, listed, busy, error, nextBarAt, lastCheck, settings } = bot;
+  const several = listed.length > 1;
+  const pos = positions[0] ?? null;
+  const total = positions.reduce<number | null>((n, p) => {
+    const u = unrealizedOf(p, bot.views[p.symbol]?.price ?? null, settings.leverage);
+    return u ? (n ?? 0) + u.usdt : n;
+  }, null);
+  const holding = several ? `ถืออยู่ ${positions.length} จาก ${listed.length} เหรียญ` : "";
+  const tone = !running ? "idle" : !pos ? "wait" : several && positions.some((p) => p.side !== pos.side) ? "wait" : pos.side;
   const title = !running
-    ? pos ? "หยุดอยู่ · ยังถือสถานะ" : "บอทหยุดอยู่"
+    ? pos ? (several ? `หยุดอยู่ · ยัง${holding}` : "หยุดอยู่ · ยังถือสถานะ") : "บอทหยุดอยู่"
     : phase === "starting" ? "กำลังเริ่ม…"
-    : pos ? `กำลังถือ ${pos.side === "long" ? "Long" : "Short"}` : "กำลังรอสัญญาณเข้า";
+    : pos ? (several ? holding : `กำลังถือ ${pos.side === "long" ? "Long" : "Short"}`)
+    : several ? `กำลังรอสัญญาณเข้า ${listed.length} เหรียญ` : "กำลังรอสัญญาณเข้า";
   const sub = !running
     ? pos ? "บอทไม่ได้ดูแลสถานะนี้อยู่ — กดเริ่มเพื่อให้ดูแลต่อ หรือปิดสถานะเอง" : "เลือกกลยุทธ์และตั้งค่า แล้วกดเริ่ม"
     : pos ? "จะปิดเมื่อกลยุทธ์ให้สัญญาณออก หรือชน Stop/TP" : "ตรวจทุกครั้งที่แท่งเทียนปิด และเข้าเมื่อกลยุทธ์ให้สัญญาณใหม่";
@@ -161,31 +223,13 @@ function StatusHero({ bot, now }: { bot: Bot; now: number }) {
         </span>
       </div>
 
-      {pos && unrealized && (
+      {several && total !== null && (
         <p className="flex flex-wrap items-baseline gap-x-3 border-t px-4 py-3 tabular-nums">
-          <span className={cn("text-4xl font-bold leading-none", toneClass(unrealized.pct))}>{fmtPct(unrealized.pct)}</span>
-          <span className={cn("text-sm font-semibold", toneClass(unrealized.usdt))}>{unrealized.usdt >= 0 ? "+" : ""}{fmtUsd(unrealized.usdt)} USDT</span>
-          <span className="text-xs text-muted-foreground">ยังไม่ปิด</span>
+          <span className={cn("text-3xl font-bold leading-none", toneClass(total))}>{total >= 0 ? "+" : ""}{fmtUsd(total)}</span>
+          <span className="text-xs text-muted-foreground">USDT รวมทุกเหรียญที่ถืออยู่ ยังไม่ปิด</span>
         </p>
       )}
-      {pos && (
-        <div className="grid grid-cols-2 gap-px border-t bg-border sm:grid-cols-4">
-          <Stat label="จำนวน" value={`${fmtQty(pos.qty)}`} sub={pos.symbol} />
-          <Stat label="ราคาเข้า" value={fmtPrice(pos.entryPrice)} sub={fmtTime(pos.entryTime)} />
-          <Stat label="ราคาตอนนี้" value={price !== null ? fmtPrice(price) : "—"} />
-          <Stat label="กำไร/ขาดทุน (ยังไม่ปิด)"
-            value={unrealized ? `${unrealized.usdt >= 0 ? "+" : ""}${fmtUsd(unrealized.usdt)} USDT` : "—"}
-            sub={unrealized ? fmtPct(unrealized.pct) : undefined}
-            valueClass={unrealized ? toneClass(unrealized.usdt) : undefined} />
-        </div>
-      )}
-      {pos?.stops && (
-        <div className="flex flex-wrap gap-x-4 gap-y-1 border-t px-4 py-2 text-[11px] tabular-nums">
-          {pos.stops.sl !== null && <span>Stop Loss <b className="text-red-500">{fmtPrice(pos.stops.sl)}</b></span>}
-          {pos.stops.tp !== null && <span>Take Profit <b className="text-emerald-500">{fmtPrice(pos.stops.tp)}</b></span>}
-          {unrealized?.trail != null && <span>Trailing <b className="text-amber-500">{fmtPrice(unrealized.trail)}</b></span>}
-        </div>
-      )}
+      {!several && pos && <PositionDetail bot={bot} pos={pos} />}
 
       {(busy || (running && nextBarAt) || lastCheck || error) && (
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t px-4 py-2.5 text-xs text-muted-foreground">
@@ -199,27 +243,53 @@ function StatusHero({ bot, now }: { bot: Bot; now: number }) {
       </div>
       )}
 
-      {(pos || running) && (
-        <div className="flex flex-wrap gap-2 border-t px-4 py-3">
-          {running && (
-            <Button variant="outline" size="lg" className="h-11 flex-1 border-red-500/50 text-sm text-red-600 hover:bg-red-500/10 dark:text-red-400" onClick={() => bot.stop()}>
-              <Stop size={16} weight="fill" /> หยุดบอท
-            </Button>
-          )}
-          {pos && (
-            <Button variant="outline" size="lg" className="h-11 flex-1 text-sm" onClick={() => void bot.closeNow()} disabled={!!busy}>
-              <X size={14} weight="bold" /> ปิดสถานะตอนนี้
-            </Button>
-          )}
-          {pos && !running && (
-            <Button variant="ghost" size="lg" className="h-11" onClick={bot.forgetPosition} disabled={!!busy}
-              title="ใช้เมื่อปิดสถานะเองที่ Binance แล้ว — บอทจะลืมสถานะนี้โดยไม่ส่งคำสั่ง">
-              ล้างสถานะ (ไม่ส่งคำสั่ง)
-            </Button>
-          )}
+      {running && (
+        <div className="border-t px-4 py-3">
+          <Button variant="outline" size="lg" className="h-11 w-full border-red-500/50 text-sm text-red-600 hover:bg-red-500/10 dark:text-red-400" onClick={() => bot.stop()}>
+            <Stop size={16} weight="fill" /> หยุดบอท{several && "ทุกเหรียญ"}
+          </Button>
         </div>
       )}
     </section>
+  );
+}
+
+/** Every coin of the basket in one line — tap one to see its position, chart and signal below */
+function CoinList({ bot }: { bot: Bot }) {
+  const { listed, positions, views, viewing, settings, running } = bot;
+  const spot = settings.market === "spot";
+  return (
+    <Section title={`เหรียญที่เทรด ${listed.length} เหรียญ`} desc="แตะเหรียญเพื่อดูสถานะ กราฟ และสัญญาณของเหรียญนั้น">
+      <ul className="-m-4 divide-y">
+        {listed.map((symbol) => {
+          const v = views[symbol];
+          const pos = positions.find((p) => p.symbol === symbol);
+          const u = pos ? unrealizedOf(pos, v?.price ?? null, settings.leverage) : null;
+          const on = symbol === viewing;
+          const target = v?.evalInfo ? (spot && v.evalInfo.target === "short" ? null : v.evalInfo.target) : undefined;
+          const state = v?.paused ? "หยุดดูแล" : pos ? `ถือ ${pos.side === "long" ? "Long" : "Short"}`
+            : v?.error ? "ตรวจไม่สำเร็จ กำลังลองใหม่" : target === undefined ? "ยังไม่ได้ตรวจ"
+            : target ? "กลยุทธ์ถืออยู่ก่อนแล้ว รอรอบใหม่" : "รอสัญญาณเข้า";
+          return (
+            <li key={symbol}>
+              <button type="button" aria-expanded={on} onClick={() => bot.setViewing(symbol)}
+                className={cn("flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left hover:bg-muted/40", on && "bg-primary/10")}>
+                <span className={cn("size-2 shrink-0 rounded-full", v?.paused || v?.error ? "bg-red-500" : pos ? (pos.side === "long" ? "bg-emerald-500" : "bg-amber-500") : "bg-muted-foreground/30")} />
+                <span className="w-14 shrink-0 truncate text-sm font-semibold">{coinOf(symbol)}</span>
+                <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">{state}</span>
+                {u && <span className={cn("shrink-0 text-right text-xs font-semibold tabular-nums", toneClass(u.usdt))}>{fmtPct(u.pct)}<span className="block text-[10px] font-normal">{u.usdt >= 0 ? "+" : ""}{fmtUsd(u.usdt)} USDT</span></span>}
+                {!u && v?.price != null && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{fmtPrice(v.price)}</span>}
+              </button>
+              {on && v?.error && <p className="flex items-start gap-1.5 bg-primary/5 px-4 pb-2 text-[11px] leading-snug text-red-500"><Warning size={13} className="mt-px shrink-0" />{v.error}</p>}
+              {on && v?.paused && running && (
+                <div className="bg-primary/5 px-4 pb-3"><Button variant="outline" size="lg" onClick={() => bot.resumeCoin(symbol)}><Play size={13} weight="fill" /> ให้บอทกลับมาดูแล</Button></div>
+              )}
+              {on && pos && <div className="bg-primary/5"><PositionDetail bot={bot} pos={pos} /></div>}
+            </li>
+          );
+        })}
+      </ul>
+    </Section>
   );
 }
 
@@ -254,7 +324,7 @@ function StrategyNow({ bot }: { bot: Bot }) {
     ? `ตัวกรอง ${ev.htfLabel} กับ BTC บอกคนละทาง — บอทจะยังไม่เปิดไม้ใหม่จนกว่าจะไปทางเดียวกัน` : null;
   const filterBlock = htfBlock ?? btcBlock ?? clash;
   return (
-    <Section title="กลยุทธ์ตอนนี้บอกอะไร" desc={`แท่งที่ปิดล่าสุด ${fmtTime(ev.lastClosedTime)} · ราคาปิด ${fmtPrice(ev.lastClose)}`}>
+    <Section title={`กลยุทธ์ตอนนี้บอกอะไร${bot.listed.length > 1 && bot.viewing ? ` · ${coinOf(bot.viewing)}` : ""}`} desc={`แท่งที่ปิดล่าสุด ${fmtTime(ev.lastClosedTime)} · ราคาปิด ${fmtPrice(ev.lastClose)}`}>
       <div className="space-y-3">
         <div className={cn("flex items-center gap-3 border px-3 py-2.5",
           target === "long" ? "border-emerald-500/40 bg-emerald-500/5" : target === "short" ? "border-red-500/40 bg-red-500/5" : "")}>
@@ -339,12 +409,13 @@ function Activity({ bot }: { bot: Bot }) {
         <div className="max-h-[420px] overflow-auto border">
           <table className="w-full text-[11px] tabular-nums">
             <thead className="sticky top-0 bg-muted text-[10px] text-muted-foreground">
-              <tr><th className="px-2 py-1.5 text-left">ปิดเมื่อ</th><th className="px-2 text-left">ฝั่ง</th><th className="px-2 text-right">เข้า → ออก</th><th className="px-2 text-right">กำไร</th><th className="px-2 text-left">เหตุผล</th></tr>
+              <tr><th className="px-2 py-1.5 text-left">ปิดเมื่อ</th><th className="px-2 text-left">เหรียญ</th><th className="px-2 text-left">ฝั่ง</th><th className="px-2 text-right">เข้า → ออก</th><th className="px-2 text-right">กำไร</th><th className="px-2 text-left">เหตุผล</th></tr>
             </thead>
             <tbody className="divide-y">
               {trades.map((t) => (
                 <tr key={t.id}>
                   <td className="whitespace-nowrap px-2 py-1.5">{fmtTime(t.exitTime)}{t.test && <span className="ml-1 text-[9px] text-sky-500">ทดสอบ</span>}</td>
+                  <td className="px-2 font-semibold">{coinOf(t.symbol)}</td>
                   <td className={cn("px-2 font-semibold", t.side === "long" ? "text-emerald-500" : "text-red-500")}>{t.side === "long" ? "Long" : "Short"}</td>
                   <td className="whitespace-nowrap px-2 text-right">{fmtPrice(t.entryPrice)} → {fmtPrice(t.exitPrice)}</td>
                   <td className={cn("whitespace-nowrap px-2 text-right font-semibold", toneClass(t.pnlUsdt))}>
@@ -421,6 +492,7 @@ function AlertSettings({ bot, alerts }: { bot: Bot; alerts: BotAlerts }) {
           <p className="min-w-0 flex-1 basis-48 text-[11px] leading-relaxed text-muted-foreground">
             <b className="text-foreground">ล็อกจอ สลับแอป หรือปิดแอป = บอทหยุด</b> — ให้ server เฝ้าสัญญาณแทน แล้วแจ้งเตือนเข้าเครื่องหรือ Telegram ได้แม้ปิดแอป
           </p>
+          {bot.coins.length > 1 && <p className="basis-full text-[11px] text-amber-600 dark:text-amber-400">การแจ้งเตือนจาก server ตั้งได้ทีละเหรียญ ปุ่มนี้จะตั้งให้ {coinOf(preset!.symbol)} ก่อน เหรียญอื่นต้องเพิ่มเอง</p>}
           <Link href={serverHref} className="inline-flex h-10 shrink-0 items-center gap-1.5 border px-3 text-xs font-medium hover:bg-muted">
             <BellRinging size={13} /> แจ้งเตือนเมื่อปิดแอป <ArrowRight size={12} />
           </Link>
@@ -439,10 +511,11 @@ export function BotPanel({ bot, alerts, presets, onRemovePreset, connected, onGo
   connected: boolean;
   onGoConnect: () => void;
 }) {
-  const { settings: s, setSettings, preset, running } = bot;
+  const { settings: s, setSettings, preset, running, coins } = bot;
+  const [pickCoins, setPickCoins] = useState(false);
   const now = useNow(running);
   // The live confirmation belongs to these exact settings — changing any of them asks again
-  const liveKey = `${s.test}|${s.market}|${s.amountUsdt}|${s.leverage}|${s.presetId}`;
+  const liveKey = `${s.test}|${s.market}|${s.amountUsdt}|${s.leverage}|${s.presetId}|${coins.join()}`;
   const [confirmedKey, setConfirmedKey] = useState<string | null>(null);
   const confirmLive = confirmedKey === liveKey;
   const setConfirmLive = (v: boolean) => setConfirmedKey(v ? liveKey : null);
@@ -478,7 +551,7 @@ export function BotPanel({ bot, alerts, presets, onRemovePreset, connected, onGo
               <ul className="max-h-[340px] space-y-2 overflow-y-auto">
                 {presets.map((p) => (
                   <PresetCard key={p.id} p={p} selected={p.id === s.presetId} disabled={locked}
-                    onPick={() => setSettings({ presetId: p.id, ...(presetBlocker(p, "spot") && s.market === "spot" ? { market: "futures" } : {}) })}
+                    onPick={() => setSettings({ ...(p.id === s.presetId ? {} : pickPreset(p)), ...(presetBlocker(p, "spot") && s.market === "spot" ? { market: "futures" } : {}) })}
                     onRemove={() => onRemovePreset(p.id)} />
                 ))}
               </ul>
@@ -490,8 +563,24 @@ export function BotPanel({ bot, alerts, presets, onRemovePreset, connected, onGo
           )}
         </Section>
 
-        <Section step={2} title="ตั้งค่าการเทรด" desc={running ? "หยุดบอทก่อนจึงจะแก้ค่าได้" : "ตลาด จำนวนเงินต่อไม้ และโหมด"}>
+        <Section step={2} title="ตั้งค่าการเทรด" desc={running ? "หยุดบอทก่อนจึงจะแก้ค่าได้" : "เหรียญ ตลาด จำนวนเงินต่อไม้ และโหมด"}>
           <div className="space-y-4">
+            {preset && (
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium">เหรียญที่เทรด <span className="font-normal text-muted-foreground">{coins.length} เหรียญ · สูงสุด {MAX_COINS}</span></p>
+                <p className="flex max-h-24 flex-wrap gap-1 overflow-y-auto">
+                  {coins.map((c) => <span key={c} className="border px-2 py-1 text-[11px] font-semibold">{coinOf(c)}</span>)}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="outline" size="lg" disabled={locked} onClick={() => setPickCoins(true)}><Plus size={13} /> เลือกเหรียญ</Button>
+                  <Button variant="outline" size="lg" disabled={locked} onClick={() => setSettings({ coins: WINS_COINS.map((c) => `${c}USDT`) })}>20 เหรียญที่ทดสอบไว้</Button>
+                  {coins.length > 1 && <Button variant="ghost" size="lg" disabled={locked} onClick={() => setSettings({ coins: [preset.symbol] })}>เหลือ {coinOf(preset.symbol)} อย่างเดียว</Button>}
+                </div>
+                <p className="text-[10px] leading-snug text-muted-foreground">
+                  ใช้กลยุทธ์เดียวกันกับทุกเหรียญ แต่ละเหรียญมีเงินและสถานะของตัวเอง แบ่งเงินหลายเหรียญช่วยลดโอกาสที่ผลจะแย่เพราะเลือกผิดตัว ลองดูผลรวมก่อนได้ที่ห้องทดสอบ แท็บ “แบ่งเงิน”
+                </p>
+              </div>
+            )}
             <Field label="ตลาด" hint={s.market === "spot"
               ? "Spot: ซื้อเหรียญจริง เปิดได้เฉพาะ Long — สัญญาณ Short จะใช้แค่ขายปิด"
               : "Futures (USDⓈ-M): เปิดได้ทั้ง Long และ Short · บอทตั้ง Isolated margin และต้องเป็น One-way mode"}>
@@ -507,7 +596,7 @@ export function BotPanel({ bot, alerts, presets, onRemovePreset, connected, onGo
             )}
 
             <div className="grid grid-cols-2 gap-3">
-              <Field label={s.market === "futures" ? "Margin ต่อไม้ (USDT)" : "เงินต่อไม้ (USDT)"}>
+              <Field label={`${s.market === "futures" ? "Margin ต่อไม้" : "เงินต่อไม้"}${coins.length > 1 ? "ต่อเหรียญ" : ""} (USDT)`}>
                 <Input type="number" inputMode="decimal" min={1} step="any" value={Number.isFinite(s.amountUsdt) ? s.amountUsdt : ""} disabled={locked}
                   onChange={(e) => setSettings({ amountUsdt: parseFloat(e.target.value) })} className="h-10 tabular-nums" />
               </Field>
@@ -538,6 +627,13 @@ export function BotPanel({ bot, alerts, presets, onRemovePreset, connected, onGo
                 : <>บอทจะซื้อครั้งละ ≈ <b className="text-foreground">{fmtUsd(notional)} USDT</b> และขายคืนจำนวนเหรียญที่ซื้อมาทั้งหมด</>}
             </p>
 
+            {coins.length > 1 && s.amountUsdt > 0 && (
+              <p className="border-l-2 border-primary/50 pl-2 text-[11px] leading-relaxed text-muted-foreground">
+                ถ้าทุกเหรียญเข้าพร้อมกัน ใช้เงินรวม <b className="text-foreground">{fmtUsd(s.amountUsdt * coins.length)} USDT</b> ({coins.length} × {fmtUsd(s.amountUsdt)}) ·
+                บอทใช้เงินเท่านี้ทุกไม้ ไม่เพิ่มหรือลดตามกำไร
+              </p>
+            )}
+
             <Field label="โหมด">
               <Segmented value={s.test ? "test" : "live"} onChange={(v) => !locked && setSettings({ test: v === "test" })}
                 options={[
@@ -566,7 +662,7 @@ export function BotPanel({ bot, alerts, presets, onRemovePreset, connected, onGo
             {!s.test && !running && bot.blockers.length === 0 && (
               <label className="flex cursor-pointer items-start gap-2 border border-red-500/40 p-2.5 text-[11px]">
                 <input type="checkbox" checked={confirmLive} onChange={(e) => setConfirmLive(e.target.checked)} className="mt-0.5 accent-red-500" />
-                <span>ยืนยันให้บอทเทรด <b>{preset?.symbol}</b> ด้วยเงินจริง ครั้งละ ≈ <b>{fmtUsd(notional)} USDT</b>
+                <span>ยืนยันให้บอทเทรด <b>{coins.length > 1 ? `${coins.length} เหรียญ` : coins[0]}</b> ด้วยเงินจริง ครั้งละ ≈ <b>{fmtUsd(notional)} USDT</b>{coins.length > 1 && <> ต่อเหรียญ รวมสูงสุด ≈ <b>{fmtUsd(notional * coins.length)} USDT</b></>}
                   {s.market === "futures" && <> (Futures {s.leverage}x)</>} — ฉันยอมรับความเสี่ยงขาดทุน</span>
               </label>
             )}
@@ -581,11 +677,12 @@ export function BotPanel({ bot, alerts, presets, onRemovePreset, connected, onGo
                 {s.test ? "เริ่มบอท (ทดสอบ)" : "เริ่มบอท (เงินจริง)"}
               </Button>
             )}
-            <Button variant="outline" size="lg" className="h-11 w-full" disabled={!preset || !!bot.busy || running} onClick={() => void bot.preview()}>
+            <Button variant="outline" size="lg" className="h-11 w-full" disabled={!preset || !!bot.busy || running} onClick={() => void bot.preview(true)}>
               <MagnifyingGlass size={14} /> ดูสัญญาณตอนนี้ (ไม่ส่งคำสั่ง)
             </Button>
             <p className="text-[10px] leading-relaxed text-muted-foreground">
               บอทจะ<b>ไม่ซื้อทันที</b>ถ้ากลยุทธ์ถือสถานะอยู่แล้ว — รอสัญญาณรอบใหม่หลังกดเริ่ม · ตัดสินใจจากแท่งที่ปิดแล้วเท่านั้น (ไม่ repaint)
+              <br />กำไรของกลยุทธ์มักมาจากไม้ใหญ่ไม่กี่ไม้ ถ้าเปิดบอทเป็นบางช่วงหรือเลือกเข้าแค่บางไม้ อาจพลาดไม้ที่ทำกำไรทั้งหมดได้
             </p>
           </div>
         </Section>
@@ -594,12 +691,17 @@ export function BotPanel({ bot, alerts, presets, onRemovePreset, connected, onGo
       </div>
 
       {/* ── Status — first on phones while the bot is working or holds a position ── */}
-      <div className={cn("space-y-4", (running || bot.position) && "max-lg:order-first")}>
+      <div className={cn("space-y-4", (running || bot.positions.length > 0) && "max-lg:order-first")}>
         <StatusHero bot={bot} now={now} />
+        {bot.listed.length > 1 && <CoinList bot={bot} />}
         <ChartPanel bot={bot} />
         <StrategyNow bot={bot} />
         <Activity bot={bot} />
       </div>
+      {pickCoins && preset && (
+        <SymbolPicker open onClose={() => setPickCoins(false)} symbol={preset.symbol} onPick={() => undefined} multiOnly max={MAX_COINS}
+          selected={coins} onSelected={(list) => setSettings({ coins: list.slice(0, MAX_COINS) })} />
+      )}
     </div>
   );
 }

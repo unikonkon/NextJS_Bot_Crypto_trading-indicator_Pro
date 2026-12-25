@@ -16,6 +16,7 @@ import type {
   Side,
   SideStats,
   StopRule,
+  TimeGrid,
   Trade,
   TradeMode,
 } from "./types";
@@ -564,6 +565,21 @@ export function splitStats(bars: Bars, r: BacktestResult, splitAt: number): Back
     };
   };
   return { a: part(start, split, 1), b: part(split, n, eq(split - 1)) };
+}
+
+/**
+ * A per-bar series read at the times of a grid, so runs on different coins can be added up: at each time the value
+ * of the last bar closed by then — 0 before the first bar (the money waits), the last value after the last bar.
+ */
+export function onGrid(time: ArrayLike<number>, values: ArrayLike<number>, tfMs: number, g: TimeGrid): Float32Array {
+  const out = new Float32Array(g.n);
+  let i = -1;
+  for (let k = 0; k < g.n; k++) {
+    const at = k === g.n - 1 ? Infinity : g.start + (k + 1) * g.step;
+    while (i + 1 < time.length && time[i + 1] + tfMs <= at) i++;
+    out[k] = i < 0 ? 0 : values[i];
+  }
+  return out;
 }
 
 /** The account was lost: nothing after that point counts */

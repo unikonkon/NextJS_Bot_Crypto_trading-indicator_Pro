@@ -1,8 +1,8 @@
-import { runBacktest, runExposure, splitStats, toSummary } from "./backtest";
+import { onGrid, runBacktest, runExposure, splitStats, toSummary } from "./backtest";
 import { normalizeHtf } from "./htf";
 import { fillNotes } from "./notes";
 import { ComputeCache, engineOf, getIndicator, normalizeParams, planRun } from "./registry";
-import type { BacktestConfig, BacktestResult, BacktestSummary, FillMode, Params } from "./types";
+import type { BacktestConfig, BacktestResult, BacktestSummary, FillMode, Params, TimeGrid } from "./types";
 
 export interface RunJob {
   indicatorId: string;
@@ -14,6 +14,8 @@ export interface RunJob {
   evalBars?: number;
   /** Summaries only: also report the bars before this index and the bars from it on separately (`parts`) */
   splitAt?: number;
+  /** Summaries only: also return the equity curve at these times (`onGrid`) */
+  grid?: TimeGrid;
 }
 
 export type JobOutput = BacktestResult | BacktestSummary;
@@ -56,5 +58,6 @@ export function runJob(cache: ComputeCache, job: RunJob): JobOutput {
   if (job.full) return fillNotes(result, def);
   const summary = toSummary(result);
   if (job.splitAt !== undefined) summary.parts = splitStats(bars, result, job.splitAt);
+  if (job.grid) summary.onGrid = onGrid(bars.time, result.equityCurve, ctx.tfMinutes * 60_000, job.grid);
   return summary;
 }

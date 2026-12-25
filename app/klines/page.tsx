@@ -35,6 +35,7 @@ import { ResultsPanel } from "./ui/results-panel";
 import { SymbolPicker } from "./ui/symbol-picker";
 import { LabTestSheet } from "./ui/lab-test-sheet";
 import { TradeNav } from "./ui/trade-nav";
+import { WINS_COINS } from "./lib/coin-wins";
 import { LAB_TFS, planDate, requestLabRun, sendToLab, type LabPlan } from "./lab/lib/plan";
 import type { CsvFileInfo } from "@/app/api/dataShowUI/route";
 import { makePreset, savePreset } from "@/lib/trading/presets";
@@ -601,6 +602,20 @@ export default function KlinesPage() {
     if (start) requestLabRun();
     router.push("/klines/lab");
   }, [router]);
+  /** This setup on 20 coins as one pot of money: the lab runs it right away */
+  const potInLab = useCallback(() => {
+    const tf = LAB_TFS.includes(interval) ? interval : CRYPTO_INTERVAL;
+    const f = normalizeHtf(config.htf);
+    sendToLab({
+      source: "binance", coins: WINS_COINS.map((c) => `${c}USDT`), tfs: [tf],
+      // Short candles for years would be a very long download on a phone
+      period: INTERVAL_MINUTES[tf] >= 240 ? "4y" : INTERVAL_MINUTES[tf] >= 60 ? "2y" : "3m",
+      pick: "custom", ids: [def.id], override: null,
+      ...(htfApplies(f, INTERVAL_MINUTES[tf]) ? { filterOn: true, filters: [f.indicator], htfTfs: [f.interval] } : { filterOn: false }),
+    });
+    requestLabRun();
+    router.push("/klines/lab");
+  }, [interval, config.htf, def.id, router]);
   /** Add this strategy to the lab's own list without leaving the chart — to collect several */
   const addToLab = useCallback(() => {
     sendToLab((cur) => {
@@ -865,6 +880,7 @@ export default function KlinesPage() {
             shelfOpen={shelfOpen} onShelf={setShelfOpen}
             onAllIndicators={() => { setShelfOpen(false); setPicker("strategy"); }}
             onSettings={() => setStrategyOpen(true)}
+            onPot={potInLab}
           />
 
           {/* Phones: what to do with this strategy (from `lg` up the same actions end the settings column) */}

@@ -10,7 +10,7 @@ import { engineOf, sourceOf } from "@/lib/engine/registry";
 import { SourceBadge } from "./indicator-picker";
 import { allowed, type BtcStatus } from "./summary";
 import { Switch } from "@/components/ui/switch";
-import { withExtras } from "@/lib/engine/labels";
+import { BTC_CAUTION, withExtras } from "@/lib/engine/labels";
 import { DIRECTION_PARAM } from "@/lib/engine/indicators/position-machine";
 import { hasDirection } from "../lib/styles";
 import {
@@ -291,6 +291,7 @@ function BtcCard({ on, status, onToggle }: { on: boolean; status: BtcStatus | nu
       <div className="min-w-0 flex-1">
         <p className="text-[11px] font-semibold">ดู BTC ด้วย</p>
         <p className="mt-0.5 text-[10px] leading-snug text-muted-foreground">ซื้อเฉพาะตอน BTC ปิดวันเหนือค่าเฉลี่ย 200 วัน และชอร์ตเฉพาะตอนอยู่ใต้เส้น ใช้กับทุกเหรียญ ไม้ที่ถืออยู่ไม่ถูกบังคับปิด</p>
+        <p className="mt-1 flex gap-1 text-[10px] leading-snug text-warn"><Warning size={12} className="mt-px shrink-0" /><span>{BTC_CAUTION}</span></p>
         {on && status?.error && <p className="mt-0.5 text-[10px] text-down">{status.error}</p>}
       </div>
       <Switch checked={on} onChange={onToggle} aria-label="ดู BTC ด้วย" />

@@ -27,8 +27,10 @@ import {
   type BacktestConfig, type Category, type HtfInterval, type Params, type Source, type StopRule,
 } from "@/lib/engine/types";
 import { listSaved, onSavedChange, requestOpenSetup, setupKey } from "@/lib/saved/strategies";
+import { makePreset, savePreset, type BotPreset } from "@/lib/trading/presets";
 import { INTERVAL_MINUTES, type Interval } from "@/lib/types/kline";
 import { setupId } from "../lib/backtest-load";
+import { WINS_COINS } from "../lib/coin-wins";
 import { CRYPTO_CONFIG, CRYPTO_INTERVAL, CRYPTO_STRATEGY, prepareDefaults } from "../lib/defaults";
 import { fmtDate, fmtDays, fmtPct } from "../lib/format";
 import { KEEP_BARS_KEY, listStoredBars, MAX_STORED_BARS, type StoredBarsMeta } from "../lib/kline-store";
@@ -40,7 +42,7 @@ import { IndicatorPicker } from "../ui/indicator-picker";
 import { inScope, type RankScope } from "../lib/scope";
 import { SymbolPicker } from "../ui/symbol-picker";
 import {
-  baseOf, datasetLabel, DEFAULT_PLAN, estimateSeconds, LAB_MAX_BARS, LAB_MAX_SET_RUNS, LAB_TFS, NO_TUNING, PERIODS, PLAN_KEY, readSpeed, sizeOf, takeLabRun, usesStore, workOf,
+  baseOf, datasetLabel, DEFAULT_PLAN, estimateSeconds, LAB_MAX_BARS, LAB_MAX_SET_RUNS, LAB_TFS, NO_TUNING, PERIODS, PLAN_KEY, preparePlan, readSpeed, sizeOf, takeLabRun, usesStore, workOf,
   type LabPlan, type LabSpeed,
 } from "./lib/plan";
 import { summarize } from "./lib/results";
@@ -52,6 +54,10 @@ import { Chip, filterLabel, fmtCompact, fmtDur, Label, nameOf, Step } from "./ui
 import { ResultsView } from "./ui/results";
 
 const TOP = SYMBOL_CATEGORIES[0].coins.map((c) => `${c}USDT`);
+/** The 20 coins the styles were tested on (see lib/coin-wins) */
+const POT_COINS = WINS_COINS.map((c) => `${c}USDT`);
+/** Most coins the bot trades at once (see use-bot) */
+const MAX_BASKET = 20;
 const REC_FILTERS = HTF_CHOICES.map((c) => c.id);
 /** Timeframes where a recommended filter did best */
 const REC_HTF = new Set<HtfInterval>(HTF_CHOICES.map((c) => c.best));
@@ -127,6 +133,7 @@ export default function LabPage() {
   const mounted = useSyncExternalStore(noSubscribe, () => true, () => false);
   // Before the settings below are read (effects run in this order)
   useEffect(prepareDefaults, []);
+  useEffect(preparePlan, []);
   const [plan, setPlan] = useLocalState<LabPlan>(PLAN_KEY, DEFAULT_PLAN);
   // Settings of the chart page — the lab tests every indicator with what is set there
   const [paramsById] = useLocalState<Record<string, Params>>("klines.params", {});
@@ -226,12 +233,13 @@ export default function LabPage() {
   const chartTf: Interval = LAB_TFS.includes(chartInterval) ? chartInterval : "1h";
   const chartLabel = `${baseOf(chartSymbol)} ${chartTf}`;
   const presets: { label: string; hint: string; plan: Partial<LabPlan> }[] = [
+    { label: "แบ่งเงิน 20 เหรียญ", hint: `${chartName} · 4h · 2 ปี · รวมเป็นเงินก้อนเดียว`, plan: { source: "binance", coins: POT_COINS, tfs: ["4h"], period: "2y", pick: "custom", ids: [chartStrategy], filterOn: true, filters: ["ema_cross"], htfTfs: ["1d"], ...NO_TUNING } },
     { label: "จัดอันดับทุกกลยุทธ์บนกราฟนี้", hint: `${chartLabel} · ${scopeCount("all")} กลยุทธ์`, plan: { source: "binance", coins: [chartSymbol], tfs: [chartTf], pick: "scope", scope: "all", filterOn: false, ...NO_TUNING } },
     { label: "หาตัวกรองให้กลยุทธ์บนกราฟ", hint: `${chartName} · ${chartLabel} × ตัวกรองแนะนำ`, plan: { source: "binance", coins: [chartSymbol], tfs: [chartTf], pick: "custom", ids: [chartStrategy], filterOn: true, filters: REC_FILTERS, htfTfs: ["1d", "3d", "1w"], ...NO_TUNING } },
     { label: "หาค่าพารามิเตอร์ของกลยุทธ์บนกราฟ", hint: `${chartName} · ${chartLabel} × ชุดค่ารอบที่ตั้งไว้`, plan: { source: "binance", coins: [chartSymbol], tfs: [chartTf], pick: "custom", ids: [chartStrategy], filterOn: false, tuneOn: true, stopsOn: false } },
     { label: "หา SL / TP ของกลยุทธ์บนกราฟ", hint: `${chartName} · ${chartLabel} × ชุด SL / TP`, plan: { source: "binance", coins: [chartSymbol], tfs: [chartTf], pick: "custom", ids: [chartStrategy], filterOn: false, tuneOn: false, stopsOn: true } },
     { label: "หา timeframe ของกลยุทธ์บนกราฟ", hint: `${chartName} × 7 TF`, plan: { source: "binance", coins: [chartSymbol], tfs: ["5m", "15m", "30m", "1h", "2h", "4h", "1d"], pick: "custom", ids: [chartStrategy], filterOn: false, ...NO_TUNING } },
-    { label: "จัดอันดับทุกกลยุทธ์ 3 TF", hint: `${baseOf(chartSymbol)} · 5m · 15m · 1h`, plan: { source: "binance", coins: [chartSymbol], tfs: ["5m", "15m", "1h"], pick: "scope", scope: "all", filterOn: false, ...NO_TUNING } },
+    { label: "จัดอันดับทุกกลยุทธ์ 3 TF", hint: `${baseOf(chartSymbol)} · 1h · 4h · 1d`, plan: { source: "binance", coins: [chartSymbol], tfs: ["1h", "4h", "1d"], pick: "scope", scope: "all", filterOn: false, ...NO_TUNING } },
     { label: "กลยุทธ์บนกราฟ × หลายเหรียญ", hint: "Top 10 × 1h · 4h", plan: { source: "binance", coins: TOP.slice(0, 10), tfs: ["1h", "4h"], pick: "custom", ids: [chartStrategy], filterOn: false, ...NO_TUNING } },
     { label: "จัดเต็ม + ตัวกรอง", hint: "Top 5 × 3 TF × 2 ปี", plan: { source: "binance", coins: TOP.slice(0, 5), tfs: ["15m", "1h", "4h"], period: "2y", pick: "scope", scope: "all", filterOn: true, filters: REC_FILTERS, htfTfs: ["1d", "3d", "1w"], ...NO_TUNING } },
   ];
@@ -378,6 +386,27 @@ export default function LabPage() {
     if (!st) return;
     requestOpenSetup(st.open);
     router.push("/klines");
+  };
+  /** Hand several coins of one indicator to the bot as a basket, with the result of the whole pot */
+  const basketToBot = (refs: RowRef[], pot: { ret: number; dd: number; hold: number }) => {
+    const sts = refs.slice(0, MAX_BASKET).flatMap((r) => (run ? rowSetup(run, r) ?? [] : []));
+    const got = refs.flatMap((r) => rows?.map.get(r.key)?.find((x) => x.s === r.s && x.f === r.f && !x.p && !x.x) ?? []);
+    if (!run?.window || !sts.length || !got.length) return;
+    const st = sts[0];
+    const trades = got.reduce((n, r) => n + r.n, 0);
+    const p: BotPreset = {
+      ...makePreset({ indicatorId: st.def.id, indicatorName: st.def.name, params: st.params, config: st.config, symbol: st.symbol, interval: st.interval, result: null, times: [] }),
+      coins: sts.map((x) => x.symbol),
+      // The pot's own numbers; trades and wins are those of all its coins
+      backtest: {
+        totalReturnPct: pot.ret, buyAndHoldPct: pot.hold, maxDrawdownPct: pot.dd, totalTrades: trades,
+        winRate: trades ? got.reduce((n, r) => n + r.n * r.win, 0) / trades : 0,
+        profitFactor: got.reduce((n, r) => n + (Number.isFinite(r.pf) ? r.pf : 0), 0) / got.length,
+        from: run.window.start, to: run.window.end, bars: Math.max(...sts.map((x) => x.dataset.loaded?.bars ?? 0)),
+      },
+    };
+    savePreset(p);
+    router.push(`/trading/Binance?preset=${encodeURIComponent(p.id)}`);
   };
   /** Open the chart page on this indicator to change its settings */
   const tune = (id: string) => {
@@ -886,6 +915,7 @@ export default function LabPage() {
               <ul className="space-y-1.5">
                 <li><b>อันดับ</b> — ทุกกลยุทธ์เรียงจากดีสุด เลือกเรียงตามกำไร อัตราชนะ Profit Factor Drawdown Sharpe หรือจำนวนเทรด</li>
                 <li><b>กลยุทธ์</b> — ค่าเฉลี่ยทุกชุดข้อมูล พร้อมจำนวนชุดที่มีกำไร และชุดที่แย่สุด (เมื่อทดสอบหลายชุด)</li>
+                <li><b>แบ่งเงิน</b> — ถ้าแบ่งเงินก้อนเดียวให้ทุกเหรียญเท่ากัน จบแล้วเหลือเท่าไร ระหว่างทางร่วงหนักแค่ไหน (เมื่อทดสอบตั้งแต่ 2 เหรียญ)</li>
                 <li><b>เหรียญ × TF</b> — ตารางสี ดูทันทีว่าเหรียญ / timeframe ไหนได้ผล (เมื่อทดสอบหลายชุด)</li>
                 <li><b>ตัวกรอง</b> — ตัวกรอง + timeframe ไหนเพิ่มกำไรมากสุด (เมื่อเปิดขั้นที่ 3)</li>
                 <li><b>ค่าที่ลอง</b> — ค่าพารามิเตอร์แต่ละค่า และ SL / TP แต่ละชุด ได้ผลอย่างไร ทั้งช่วงหาค่าและช่วงตรวจ (เมื่อเปิดขั้นที่ 4 / 5)</li>
@@ -924,7 +954,7 @@ export default function LabPage() {
             </div>
           )}
           {run && summary && (
-            <ResultsView key={run.id} run={run} sum={summary} onSaveMany={(refs) => void saveRows(refs)}
+            <ResultsView key={run.id} run={run} sum={summary} onSaveMany={(refs) => void saveRows(refs)} onBot={basketToBot}
               act={{ onOpen: (ref) => setViewing(ref), onSave: (ref) => void saveRows([ref]), isSaved, busy: !!saving }} />
           )}
         </div>

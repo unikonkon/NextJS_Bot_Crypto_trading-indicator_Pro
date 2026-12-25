@@ -5,16 +5,18 @@
  * before it kept next to the current one and one tap to go back.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUUpLeft, CaretRight, LockSimple, SlidersHorizontal, SquaresFour, Warning } from "@phosphor-icons/react";
+import { ArrowUUpLeft, CaretRight, Coins, LockSimple, SlidersHorizontal, SquaresFour, Warning } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
 import { Switch } from "@/components/ui/switch";
 import { BTC_WARM_DAYS } from "@/lib/engine/btc";
 import { normalizeHtf } from "@/lib/engine/htf";
 import { directionOf } from "@/lib/engine/indicators/position-machine";
-import { withExtras } from "@/lib/engine/labels";
+import { BTC_CAUTION, withExtras } from "@/lib/engine/labels";
 import { engineOf, getIndicator, htfApplies, htfIndicator, htfWarmupBars, listIndicators, normalizeParams } from "@/lib/engine/registry";
 import { BTC_FILTER, HTF_LABELS, type BacktestConfig, type BacktestResult, type ExtraSets, type HtfInterval, type IndicatorDef, type Params, type TradeMode } from "@/lib/engine/types";
 import { INTERVAL_MINUTES, type Interval, type KlineData } from "@/lib/types/kline";
+import { bigTrades, type BigTrades } from "../lib/big-trades";
+import { coinWins, WINS_PERIOD } from "../lib/coin-wins";
 import { filterForTimeframe, trendFilter } from "../lib/filter";
 import { fmtDays, toneClass } from "../lib/format";
 import { dialStep, hasDirection, styleOf, STYLES, withMode } from "../lib/styles";
@@ -24,7 +26,7 @@ import { useHtfSets, type HtfWant } from "../lib/use-htf-data";
 import { previewKey, tfKey, toPreview, usePreviews, useTfPreviews, type Preview, type PreviewJob, type TfJob } from "../lib/use-previews";
 import { StyleIcon } from "./style-icon";
 import { StyleShelf } from "./style-shelf";
-import { PreviewNumbers, shortPct } from "./try-parts";
+import { CoinWins, PreviewNumbers, shortPct } from "./try-parts";
 
 /** More bars than this are tested only when asked for */
 const AUTO_BARS = 60_000;
@@ -86,6 +88,8 @@ interface Props {
   onShelf: (open: boolean) => void;
   onAllIndicators: () => void;
   onSettings: () => void;
+  /** Test this setup on 20 coins as one pot of money (in the lab) */
+  onPot: () => void;
 }
 
 function Row({ title, hint, children }: { title: string; hint?: React.ReactNode; children: React.ReactNode }) {
@@ -136,6 +140,20 @@ function Dial({ list, onPick }: { list: Option[]; onPick: (o: Option) => void })
 
 function Locked({ children }: { children: React.ReactNode }) {
   return <p className="flex gap-1.5 rounded-lg border border-dashed px-3 py-2 text-xs leading-snug text-muted-foreground"><LockSimple size={13} className="mt-px shrink-0" />{children}</p>;
+}
+
+/** Profits rest on a few trades: what is left without the best one, so nobody picks only some of them */
+function BigTradesNote({ b }: { b: BigTrades }) {
+  return (
+    <div className="flex gap-2 rounded-lg bg-muted/50 px-3 py-2 text-xs leading-snug">
+      <Coins size={15} className="mt-px shrink-0 text-muted-foreground" />
+      <p>
+        กำไรมาจากไม้ใหญ่ไม่กี่ไม้: ถ้าพลาดไม้ที่ดีที่สุดไม้เดียว จาก <b className="tabular-nums text-up">{shortPct(b.ret)}</b> จะเหลือ <b className={cn("tabular-nums", toneClass(b.withoutBest))}>{shortPct(b.withoutBest)}</b>
+        {b.carry > 1 && <> และถ้าพลาด {b.carry} ไม้ที่ดีที่สุดจาก {b.trades.toLocaleString()} ไม้ จะไม่เหลือกำไรเลย</>}
+        <span className="block text-muted-foreground">จึงไม่ควรเลือกเข้าแค่บางไม้ หรือรีบขายไม้ที่กำลังกำไร</span>
+      </p>
+    </div>
+  );
 }
 
 /** Before → now, always on screen while the buttons below are used */
@@ -291,9 +309,13 @@ export function TryPanel(props: Props) {
     if (j && id !== def.id) onApply(change(j));
     onShelf(false);
   };
+  const wins = useMemo(() => Object.fromEntries(setups.styles.map((j) => [j.indicatorId, coinWins(j.indicatorId, j.params, j.config, interval)])), [setups.styles, interval]);
+  const winsNow = useMemo(() => coinWins(def.id, params, config, interval), [def.id, params, config, interval]);
+  const cardWins = { ...wins, [def.id]: winsNow };
   const styleCards = STYLES.map((s) => ({ s, p: s.id === def.id ? previews[currentKey] ?? current ?? undefined : stylePreviews[s.id] }));
   const days = klines.length ? klines[klines.length - 1].openTime - klines[Math.max(0, klines.length - (evalBars ?? klines.length))].openTime : 0;
   const trendName = trend ? `${htfIndicator(trend).def.name} ${HTF_LABELS[trend.interval]}` : "";
+  const big = useMemo(() => (result && !running ? bigTrades(result.totalReturnPct, result.trades) : null), [result, running]);
   const few = !!result && !running && !now?.ruined && result.totalTrades < FEW_TRADES;
 
   // The chosen style stays in view in its row
@@ -319,6 +341,14 @@ export function TryPanel(props: Props) {
         {few && (
           <p className="flex gap-1.5 text-xs leading-snug text-warn"><Warning size={14} className="mt-px shrink-0" />ช่วงนี้มีแค่ {result.totalTrades} ไม้ น้อยไปที่จะเชื่อผลได้ ลองย้อนหลังให้นานขึ้น</p>
         )}
+        <div className="flex items-center gap-3 rounded-lg border px-3 py-2">
+          <p className="min-w-0 flex-1 text-xs leading-snug">
+            {winsNow === null ? <>ค่านี้ยังไม่ได้ทดสอบกับ 20 เหรียญไว้<span className="block text-muted-foreground">กำไรบนเหรียญเดียวอาจเป็นแค่โชค ลองกับหลายเหรียญก่อน</span></>
+              : <>ค่านี้กำไร <b className={cn("text-sm tabular-nums", winsNow >= 11 ? "text-up" : winsNow <= 9 ? "text-down" : undefined)}>{winsNow} จาก 20 เหรียญ</b><span className="block text-muted-foreground">ย้อนหลัง {WINS_PERIOD}</span></>}
+          </p>
+          <button type="button" onClick={props.onPot} className="h-11 shrink-0 rounded-lg border px-3 text-xs font-medium hover:bg-muted">แบ่งเงิน 20 เหรียญ</button>
+        </div>
+        {big && <BigTradesNote b={big} />}
         {heavy && (
           <div className="flex items-center gap-3 rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground">
             <span className="min-w-0 flex-1">ข้อมูล {klines.length.toLocaleString()} แท่ง เยอะเกินกว่าจะคำนวณทุกปุ่มไว้ล่วงหน้า</span>
@@ -337,6 +367,7 @@ export function TryPanel(props: Props) {
                   <StyleIcon style={s} className="h-8 w-14" />
                   <span className="line-clamp-2 min-h-8 text-xs font-medium leading-4">{s.name}</span>
                   <PreviewNumbers p={active && current ? current : p} off={heavy && !active} />
+                  <CoinWins n={cardWins[s.id] ?? null} />
                 </button>
               );
             })}
@@ -365,6 +396,7 @@ export function TryPanel(props: Props) {
 
         <Row title="ตัวกรอง" hint={filterNow === 0 ? "ไม่กรอง เข้าทุกสัญญาณ" : [trendOn ? trendName : null, btcOn ? "BTC เทียบค่าเฉลี่ย 200 วัน" : null].filter(Boolean).join(" · ")}>
           <Options list={filters} onPick={pick} className="grid-cols-2 sm:grid-cols-4" />
+          {btcOn && <p className="flex gap-1.5 text-xs leading-snug text-warn"><Warning size={14} className="mt-px shrink-0" /><span>{BTC_CAUTION}</span></p>}
         </Row>
 
         <Row title="จุดตัดขาดทุน" hint={own ? undefined : stopNow < 0 ? `ตั้งเองไว้ ${config.stopLoss.value}${config.stopLoss.kind === "pct" ? "%" : " เท่าของระยะแกว่ง"}` : "เท่าของระยะแกว่ง (ATR)"}>
@@ -382,7 +414,7 @@ export function TryPanel(props: Props) {
         </p>
       </div>
 
-      <StyleShelf open={shelfOpen} onClose={() => onShelf(false)} current={def.id} currentPreview={previews[currentKey] ?? current} previews={stylePreviews}
+      <StyleShelf open={shelfOpen} onClose={() => onShelf(false)} current={def.id} currentPreview={previews[currentKey] ?? current} previews={stylePreviews} wins={cardWins}
         where={`${symbol} · ${interval} · ${fmtDays(days)}`} onPick={pickStyle} onAll={props.onAllIndicators} allCount={listIndicators().length} />
     </div>
   );

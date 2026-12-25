@@ -50,9 +50,11 @@ interface Props {
   multiOnly?: boolean;
   /** Main button of multi-select mode, e.g. "test these coins in the lab" (the sheet closes after it) */
   action?: { label: string; onClick: () => void };
+  /** Most coins that can be picked (default MAX_MULTI) */
+  max?: number;
 }
 
-export function SymbolPicker({ open, onClose, symbol, onPick, selected, onSelected, startMulti, multiOnly, action }: Props) {
+export function SymbolPicker({ open, onClose, symbol, onPick, selected, onSelected, startMulti, multiOnly, action, max = MAX_MULTI }: Props) {
   const [query, setQuery] = useState("");
   const [multi, setMulti] = useState(!!startMulti || !!multiOnly);
   // Focus the search box only with a mouse: on touch screens the keyboard would cover the coin list
@@ -122,14 +124,14 @@ export function SymbolPicker({ open, onClose, symbol, onPick, selected, onSelect
 
   const toggle = (pair: string) => {
     if (selSet.has(pair)) onSelected(selected.filter((p) => p !== pair));
-    else if (selected.length < MAX_MULTI) onSelected([...selected, pair]);
+    else if (selected.length < max) onSelected([...selected, pair]);
   };
   const catPairs = active.coins.map((b) => `${b}USDT`);
   const catAllOn = catPairs.length > 0 && catPairs.every((p) => selSet.has(p));
   const selectCategory = () => {
     if (catAllOn) { onSelected(selected.filter((p) => !catPairs.includes(p))); return; }
     const add = sortByVolume(active.coins).map((b) => `${b}USDT`).filter((p) => !selSet.has(p));
-    onSelected([...selected, ...add].slice(0, MAX_MULTI));
+    onSelected([...selected, ...add].slice(0, max));
   };
 
   const pick = (pair: string) => {
@@ -155,8 +157,8 @@ export function SymbolPicker({ open, onClose, symbol, onPick, selected, onSelect
       description={multi ? "เลือกหลายเหรียญเพื่อทดสอบในห้องทดสอบ · แตะเพื่อเลือก/เอาออก" : "เลือกตามประเภท หรือพิมพ์ชื่อเหรียญ Binance (เช่น PEPE)"}
       footer={multi ? (
         <div className="space-y-2">
-          <p className={cn("text-[10px] tabular-nums", selected.length >= MAX_MULTI ? "text-warn" : "text-muted-foreground")}>
-            เลือก {selected.length}{selected.length >= MAX_MULTI ? ` (สูงสุด ${MAX_MULTI})` : ""} เหรียญ
+          <p className={cn("text-[10px] tabular-nums", selected.length >= max ? "text-warn" : "text-muted-foreground")}>
+            เลือก {selected.length}{selected.length >= max ? ` (สูงสุด ${max})` : ""} เหรียญ
           </p>
           {action ? (
             <div className="grid grid-cols-[1fr_auto] gap-1.5">
@@ -265,7 +267,7 @@ export function SymbolPicker({ open, onClose, symbol, onPick, selected, onSelect
           {multi && !results && active.coins.length > 0 && (
             <button type="button" onClick={selectCategory}
               className="ml-auto inline-flex h-7 shrink-0 items-center gap-1 border px-2 text-[10px] font-medium text-foreground hover:bg-muted">
-              <CheckSquare size={12} /> {catAllOn ? "เอาออกทั้งหมวด" : `เลือกทั้งหมวด (${Math.min(active.coins.length, MAX_MULTI)})`}
+              <CheckSquare size={12} /> {catAllOn ? "เอาออกทั้งหมวด" : `เลือกทั้งหมวด (${Math.min(active.coins.length, max)})`}
             </button>
           )}
           {multi && selected.length > 0 && !results && (

@@ -1,0 +1,50 @@
+/** "This style made money on 13 of 20 coins": the lookup into the table worked out ahead (see coin-wins-data) */
+import { directionOf } from "@/lib/engine/indicators/position-machine";
+import { normalizeHtf } from "@/lib/engine/htf";
+import { engineOf, getIndicator, htfApplies, htfIndicator, normalizeParams } from "@/lib/engine/registry";
+import { DEFAULT_CONFIG, type BacktestConfig, type Params } from "@/lib/engine/types";
+import { INTERVAL_MINUTES, type Interval } from "@/lib/types/kline";
+import { WINS_DATA } from "./coin-wins-data";
+import { hasDirection, styleOf, withMode } from "./styles";
+
+/** Large coins of different kinds that have traded on Binance for the whole period */
+export const WINS_COINS = ["BTC", "ETH", "BNB", "SOL", "XRP", "DOGE", "ADA", "TRX", "LINK", "AVAX", "XLM", "BCH", "LTC", "DOT", "NEAR", "UNI", "FIL", "ATOM", "ETC", "ALGO"];
+export const WINS_PERIOD = "5 ปี ถึง ธ.ค. 2026";
+
+const MODES = ["long", "short", "both"] as const;
+const STOPS = [0, 2, 4, 6];
+const same = (a: Params, b: Params) => Object.keys(a).every((k) => a[k] === b[k]);
+
+/** Coins out of 20 that ended with a profit under this setup, or null when it is not one that was worked out */
+export function coinWins(indicatorId: string, given: Params, config: BacktestConfig, interval: Interval): number | null {
+  const style = styleOf(indicatorId);
+  const def = getIndicator(indicatorId);
+  const table = WINS_DATA[indicatorId]?.[interval];
+  if (!style || !def || !table) return null;
+  const params = normalizeParams(def, given);
+  const own = engineOf(def, params).kind === "exposure";
+  const mode = hasDirection(def) ? directionOf(params) : config.mode;
+  const dial = style.dial.findIndex((d) => same(normalizeParams(def, withMode(def, normalizeParams(def, d), config, mode).params), params));
+  if (dial < 0) return null;
+
+  if (config.feesPct !== DEFAULT_CONFIG.feesPct || config.slippagePct !== 0) return null;
+  let stop = 0;
+  // A style that sells by its own rules does not use these
+  if (!own) {
+    const off = (r: BacktestConfig["stopLoss"]) => r.kind === "none" || !(r.value > 0);
+    if (config.fill !== "auto" || !config.exitOnOpposite || !off(config.takeProfit) || !off(config.trailing)) return null;
+    if (!off(config.stopLoss)) stop = config.stopLoss.kind === "atr" ? STOPS.indexOf(config.stopLoss.value) : -1;
+    if (stop < 0) return null;
+  }
+
+  const htf = normalizeHtf(config.htf);
+  const trend = htfApplies(htf, INTERVAL_MINUTES[interval]);
+  if (trend) {
+    const f = htfIndicator(htf);
+    if (f.def.id !== "ema_cross" || f.filter.interval !== (interval === "1d" ? "1w" : "1d") || !same(normalizeParams(f.def, {}), f.params)) return null;
+  }
+  const filter = trend ? (config.btcFilter ? 2 : 1) : config.btcFilter ? 3 : 0;
+  const at = (((dial * MODES.length + MODES.indexOf(mode)) * 4 + filter) * STOPS.length + stop) * 2 + (config.sizing === "calm" ? 1 : 0);
+  const n = parseInt(table[at], 36);
+  return Number.isFinite(n) ? n : null;
+}

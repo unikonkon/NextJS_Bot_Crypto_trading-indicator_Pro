@@ -2,9 +2,10 @@
  * Test-lab runs in the local database: one record per run (plan, settings, state of every dataset) and one
  * record of result rows per finished dataset — so a run can be continued later and old runs stay viewable.
  */
-import type { BacktestConfig, BacktestSummary, Params, PartStats } from "@/lib/engine/types";
+import type { BacktestConfig, BacktestSummary, Params, PartStats, TimeGrid } from "@/lib/engine/types";
 import { dbGet, dbGetAll, dbPut, transact } from "@/lib/saved/db";
 import type { LabDataset, LabPlan, LabShape, LabWindow } from "./plan";
+import type { PotCurves } from "./pot";
 import { MIN_TUNE_TRADES, type StopSet } from "./tune";
 
 /**
@@ -130,6 +131,8 @@ export interface LabRun {
   /** Trade settings of every backtest (its own trend filter is off — filters come from the datasets' pairs) */
   config: BacktestConfig;
   datasets: LabDatasetState[];
+  /** Several coins as one pot of money: when their curves were read ("big" = too many backtests to keep them) */
+  pot?: TimeGrid | "big";
   /** "running" in the database with no runner alive = the page was closed mid-run (continue it) */
   status: "running" | "stopped" | "done";
   runs: number;
@@ -156,8 +159,13 @@ export const putRun = (run: LabRun) => dbPut("labRuns", run);
 
 const rowsOf = (runId: string) => IDBKeyRange.bound([runId, ""], [runId, "￿"]);
 
+/** The curves of a run are kept beside its rows, under their own id, so listing the rows never reads them */
+const potId = (runId: string) => `${runId}~pot`;
+export const putPot = (runId: string, key: string, pot: PotCurves) => dbPut("labRows", { runId: potId(runId), key, pot });
+export const getPot = async (runId: string, key: string) => (await dbGet<{ pot: PotCurves }>("labRows", [potId(runId), key]))?.pot ?? null;
+
 export async function deleteRun(id: string): Promise<void> {
-  await transact(["labRuns", "labRows"], "readwrite", (s) => { s("labRuns").delete(id); s("labRows").delete(rowsOf(id)); });
+  await transact(["labRuns", "labRows"], "readwrite", (s) => { s("labRuns").delete(id); s("labRows").delete(rowsOf(id)); s("labRows").delete(rowsOf(potId(id))); });
 }
 
 export const putRows = (runId: string, key: string, rows: LabRow[]) => dbPut("labRows", { runId, key, rows });

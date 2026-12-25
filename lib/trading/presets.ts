@@ -37,6 +37,8 @@ export interface BotPreset {
   params: Params;
   config: BacktestConfig;
   symbol: string;
+  /** Pairs to trade together, sent as a basket from the test lab (missing = `symbol` only) */
+  coins?: string[];
   interval: Interval;
   /** Backtest result on /klines when the preset was sent (null when it had not run) */
   backtest: PresetBacktest | null;
@@ -69,6 +71,7 @@ function store(list: BotPreset[]) {
 /** Same strategy + params + settings + market → replaces the older entry instead of duplicating it */
 function sameSetup(a: BotPreset, b: BotPreset) {
   return a.indicatorId === b.indicatorId && a.symbol === b.symbol && a.interval === b.interval
+    && JSON.stringify(a.coins ?? null) === JSON.stringify(b.coins ?? null)
     && JSON.stringify(a.params) === JSON.stringify(b.params) && JSON.stringify(a.config) === JSON.stringify(b.config);
 }
 

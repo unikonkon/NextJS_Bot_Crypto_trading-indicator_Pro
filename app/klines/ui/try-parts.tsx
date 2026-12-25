@@ -30,6 +30,12 @@ export function PreviewNumbers({ p, className, detail, off }: { p: Preview | und
   );
 }
 
+/** How many of the 20 coins made money with this setup: a result on one coin alone says little */
+export function CoinWins({ n, className }: { n: number | null; className?: string }) {
+  if (n === null) return null;
+  return <span className={cn("block text-[11px] leading-tight tabular-nums text-muted-foreground", className)}>กำไร <b className={n >= 11 ? "text-up" : n <= 9 ? "text-down" : "text-foreground"}>{n}</b>/20 เหรียญ</span>;
+}
+
 export function EquitySpark({ values }: { values?: number[] }) {
   return values && values.length > 1 ? <Sparkline values={values} width={72} height={28} /> : <span className="block h-7 w-[72px] shrink-0" />;
 }

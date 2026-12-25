@@ -5,6 +5,7 @@ import { ArrowsLeftRight, ClockCounterClockwise, LinkBreak, LinkSimple, Robot, W
 import { PageHeader, headerAction } from "@/components/page-header";
 import { cn } from "@/lib/utils";
 import { useBotSession } from "./lib/bot-session";
+import { pickPreset } from "./lib/use-bot";
 import { ConnectPanel } from "./ui/connect-panel";
 import { BotPanel } from "./ui/bot-panel";
 import { WalletPanel } from "./ui/wallet-panel";
@@ -32,8 +33,9 @@ export default function BinanceTradingPage() {
   useEffect(() => {
     if (!botLoaded || bot.running) return;
     const id = new URLSearchParams(window.location.search).get("preset");
-    if (id && presets.some((p) => p.id === id)) {
-      setSettings({ presetId: id });
+    const p = id ? presets.find((x) => x.id === id) : undefined;
+    if (p) {
+      setSettings(pickPreset(p));
       window.history.replaceState(null, "", window.location.pathname);
     }
   }, [botLoaded, presets, setSettings, bot.running]);
@@ -112,7 +114,7 @@ export default function BinanceTradingPage() {
         {creds && activeTab === "wallet" && (
           <WalletPanel creds={creds} balances={balances} permissions={permissions} onRefresh={() => void session.refreshBalances()} refreshing={session.refreshing} />
         )}
-        {creds && activeTab === "orders" && <OrdersPanel creds={creds} defaultSymbol={bot.preset?.symbol ?? "BTCUSDT"} />}
+        {creds && activeTab === "orders" && <OrdersPanel creds={creds} defaultSymbol={bot.viewing ?? "BTCUSDT"} />}
       </main>
     </div>
   );

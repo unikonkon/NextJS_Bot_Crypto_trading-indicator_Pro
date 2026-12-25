@@ -5,17 +5,20 @@ import { Sheet } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { STYLE_GROUPS, STYLES } from "../lib/styles";
 import type { Preview } from "../lib/use-previews";
-import { EquitySpark, PreviewNumbers } from "./try-parts";
+import { WINS_COINS, WINS_PERIOD } from "../lib/coin-wins";
+import { CoinWins, EquitySpark, PreviewNumbers } from "./try-parts";
 import { StyleIcon } from "./style-icon";
 
 /** The styles as picture cards, each with its result on the open chart under the current settings */
-export function StyleShelf({ open, onClose, current, currentPreview, previews, where, onPick, onAll, allCount }: {
+export function StyleShelf({ open, onClose, current, currentPreview, previews, wins, where, onPick, onAll, allCount }: {
   open: boolean;
   onClose: () => void;
   current: string;
   currentPreview: Preview | null;
   /** Result per style id (missing = being tested) */
   previews: Record<string, Preview | undefined>;
+  /** Coins out of 20 with a profit, per style id (null = not worked out for these settings) */
+  wins: Record<string, number | null>;
   /** "BTCUSDT · 4h · 2 ปี" */
   where: string;
   onPick: (id: string) => void;
@@ -48,7 +51,7 @@ export function StyleShelf({ open, onClose, current, currentPreview, previews, w
                           <span className="flex items-start gap-1 text-sm font-semibold leading-snug">{s.name}{active && <Check size={14} weight="bold" className="mt-0.5 shrink-0 text-primary" />}</span>
                           <span className="block text-[11px] text-muted-foreground">{s.tag}</span>
                         </span>
-                        <PreviewNumbers p={p} className="shrink-0 text-right" detail />
+                        <span className="shrink-0 text-right"><PreviewNumbers p={p} detail /><CoinWins n={wins[s.id] ?? null} className="mt-1" /></span>
                       </span>
                       <span className="mt-2 flex items-end gap-3">
                         <span className="min-w-0 flex-1 space-y-0.5 text-xs leading-snug text-muted-foreground">
@@ -68,6 +71,11 @@ export function StyleShelf({ open, onClose, current, currentPreview, previews, w
           </section>
         ))}
         <p className="text-xs leading-relaxed text-muted-foreground">ตัวเลขคือผลย้อนหลังหลังหักค่าธรรมเนียม ไม่ได้บอกว่าต่อไปจะได้เท่านี้ สไตล์ที่ดีบนเหรียญเดียวอาจไม่ดีบนเหรียญอื่น</p>
+        {Object.values(wins).some((n) => n !== null) && (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            กำไรกี่เหรียญจาก 20 = คำนวณไว้ล่วงหน้าด้วยค่าที่ตั้งอยู่ตอนนี้ ย้อนหลัง {WINS_PERIOD} ({WINS_COINS.join(" ")}) ทุกตัวเป็นเหรียญที่ยังอยู่มาถึงวันนี้ ผลจึงมักดูดีกว่าความจริง
+          </p>
+        )}
       </div>
     </Sheet>
   );

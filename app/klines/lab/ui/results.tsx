@@ -11,10 +11,11 @@ import { baseKey, rowKey, sortStrategies, STRATEGY_SORTS, type LabSummary, type 
 import type { LabDatasetState, LabRow, LabRun } from "../lib/store";
 import { filterLabel, Heat, nameOf, useLabWords, type HeatCell } from "./parts";
 import { refOf, setupText, type RowRef } from "../lib/setup";
+import { PotView } from "./pot-view";
 import { PartsNote, SetupChips, TopList, type RowActions, type SetupLabel } from "./top-list";
 import { TuneView } from "./tune-view";
 
-type View = "strategies" | "top" | "matrix" | "filters" | "tune";
+type View = "strategies" | "pot" | "top" | "matrix" | "filters" | "tune";
 const PAGE = 20;
 
 const fileName = (d: LabDatasetState) => d.key.replace(/\.csv$/, "");
@@ -32,19 +33,21 @@ function RowLine({ r, setup }: { r: LabRow; setup: string }) {
  * Results of a run: by strategy, the ranking, by coin × timeframe, by filter, by the settings it tried. Picking a backtest shows its chart + summary (`act.onOpen`).
  * A run on a single dataset is a plain ranking — the views that compare datasets are left out.
  */
-export function ResultsView({ run, sum, act, onSaveMany }: {
+export function ResultsView({ run, sum, act, onSaveMany, onBot }: {
   run: LabRun; sum: LabSummary;
   /** Row actions: show the chart + summary of one backtest, save it, whether it is saved */
   act: RowActions;
   /** Save several backtests in one go (every dataset of one indicator) */
   onSaveMany: (refs: RowRef[]) => void;
+  /** Trade several coins of one indicator with the bot */
+  onBot?: (refs: RowRef[], pot: { ret: number; dd: number; hold: number }) => void;
 }) {
   const onOpen = act.onOpen;
   const w = useLabWords();
   const show = w.symbol;
   const single = run.datasets.length === 1;
   // One dataset → a plain ranking; one strategy on many datasets → the coin × timeframe grid says the most
-  const [view, setView] = useState<View>(single ? "top" : run.strategies.length === 1 ? "matrix" : "strategies");
+  const [view, setView] = useState<View>(single ? "top" : run.strategies.length === 1 ? (run.pot ? "pot" : "matrix") : "strategies");
   const [sort, setSort] = useState<StrategySort>("avg");
   const [expanded, setExpanded] = useState<string | null>(null);
   const oneStrategy = run.strategies.length === 1;
@@ -80,13 +83,15 @@ export function ResultsView({ run, sum, act, onSaveMany }: {
   const hasFilters = sum.filters.length > 0;
   const tuned = sum.tune.length > 0 || sum.stops.length > 0;
   const fallback: View = single ? "top" : "strategies";
-  const activeView: View = (view === "filters" && !hasFilters) || (view === "tune" && !tuned) || (single && (view === "strategies" || view === "matrix")) ? fallback : view;
+  const activeView: View = (view === "filters" && !hasFilters) || (view === "tune" && !tuned) || (single && (view === "strategies" || view === "matrix")) || (view === "pot" && !run.pot) ? fallback : view;
   const labelOf = useCallback<SetupLabel>((r, key) => setupText(run, r, key), [run]);
   /** A row's setup in one line: its filter, parameters and stops — or that it ran as it was set */
   const setupLine = (r: LabRow, key: string) => {
     const t = labelOf(r, key);
     return [r.f && `กรอง ${filterLabel(r.f)}`, t.params, t.stops].filter(Boolean).join(" · ") || (tuned ? "ค่าที่ตั้งไว้" : "ไม่กรอง");
   };
+  const doneKeys = useMemo(() => sum.done.map((d) => d.key), [sum.done]);
+  const tabs = 1 + (single ? 0 : 2) + (run.pot ? 1 : 0) + (hasFilters ? 1 : 0) + (tuned ? 1 : 0);
   const splitAt = sum.done.find((d) => d.split)?.split;
 
   const cellOf = (r: string, c: string, value: (d: LabDatasetState) => HeatCell): HeatCell => {
@@ -137,9 +142,10 @@ export function ResultsView({ run, sum, act, onSaveMany }: {
       {(!single || hasFilters || tuned) && (
         <Segmented<View> value={activeView} onChange={setView} options={[
           ...(single ? [] : [{ value: "strategies" as const, label: "กลยุทธ์" }]),
+          ...(run.pot ? [{ value: "pot" as const, label: "แบ่งเงิน" }] : []),
           { value: "top", label: "อันดับ" },
-          // Five tabs on a phone: the long label without its spaces
-          ...(single ? [] : [{ value: "matrix" as const, label: hasFilters && tuned ? `${w.unit}×TF` : `${w.unit} × TF` }]),
+          // Five tabs or more on a phone: the long label without its spaces
+          ...(single ? [] : [{ value: "matrix" as const, label: tabs > 5 ? w.unit : tabs > 4 ? `${w.unit}×TF` : `${w.unit} × TF` }]),
           ...(hasFilters ? [{ value: "filters" as const, label: "ตัวกรอง" }] : []),
           ...(tuned ? [{ value: "tune" as const, label: "ค่าที่ลอง" }] : []),
         ]} />
@@ -216,6 +222,8 @@ export function ResultsView({ run, sum, act, onSaveMany }: {
           )}
         </section>
       )}
+
+      {activeView === "pot" && <PotView run={run} done={doneKeys} onOpen={onOpen} onBot={onBot} />}
 
       {activeView === "top" && <TopList sum={sum} act={act} labelOf={labelOf} />}
 

@@ -111,7 +111,7 @@ export function BotSessionProvider({ children }: { children: ReactNode }) {
 
   const removePreset = useCallback((id: string) => {
     setPresets(removeStoredPreset(id));
-    if (presetId === id) setSettings({ presetId: null });
+    if (presetId === id) setSettings({ presetId: null, coins: [] });
   }, [presetId, setSettings]);
 
   const value = useMemo<BotSession>(
