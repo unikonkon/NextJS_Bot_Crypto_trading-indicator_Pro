@@ -4,11 +4,12 @@ import { useMemo, useState } from "react";
 import { TrendUp, TrendDown, CaretLeft, CaretRight, CaretDown, ChartLineUp } from "@phosphor-icons/react";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
+import { isRuined } from "@/lib/engine/backtest";
 import { getIndicator } from "@/lib/engine/registry";
 import { HTF_LABELS, type BacktestResult, type Bars, type IndicatorDef, type SideStats, type Trade, type TradeMode } from "@/lib/engine/types";
 import { EquityChart } from "./equity-chart";
 import { KlineTable } from "./kline-table";
-import { EXIT_REASON_LABEL, fmtDate, fmtPct, fmtPrice, toneClass } from "../lib/format";
+import { EXIT_REASON_LABEL, fmtDate, fmtDay, fmtPct, fmtPrice, toneClass } from "../lib/format";
 
 interface Props {
   result: BacktestResult | null;
@@ -162,6 +163,17 @@ export function TradeList({ trades, onPick, picked }: { trades: Trade[]; onPick?
   );
 }
 
+/** The account was lost on the way: said before any other number */
+export function RuinNote({ result }: { result: BacktestResult }) {
+  if (!isRuined(result)) return null;
+  return (
+    <p className="border border-down/40 bg-down/5 px-3 py-2 text-xs leading-relaxed text-down" role="status">
+      <b>เงินหมด{result.ruinedAt ? `เมื่อ ${fmtDay(result.ruinedAt)}` : ""}</b> การทดสอบหยุดตรงนั้น
+      <span className="text-muted-foreground"> · ชอร์ตขาดทุนได้เกินเงินที่ลง ถ้าราคาขึ้นเท่าตัวเงินไม้นั้นหมด ลองตั้งจุดตัดขาดทุน หรือซื้ออย่างเดียว</span>
+    </p>
+  );
+}
+
 export function ResultsPanel({ result, def, mode, bars, running, onPickTrade, picked }: Props) {
   const [showRaw, setShowRaw] = useState(false);
 
@@ -184,10 +196,12 @@ export function ResultsPanel({ result, def, mode, bars, running, onPickTrade, pi
   const beat = r.totalReturnPct - r.buyAndHoldPct;
   const lastReason = r.reasons?.[r.reasons.length - 1] ?? null;
   const evalCount = bars.length - r.startIndex;
+  const calmAvg = r.trades.some((t) => t.part < 1) ? r.trades.reduce((s, t) => s + t.part, 0) / r.trades.length : null;
   const exitCounts = r.trades.reduce<Record<string, number>>((m, t) => { m[t.exitReason] = (m[t.exitReason] ?? 0) + 1; return m; }, {});
 
   return (
     <div className={cn("space-y-4", running && "opacity-60 transition-opacity")}>
+      <RuinNote result={r} />
       {/* Hero — below lg it sits right under the chart's summary strip, which already shows the return and the open side */}
       <div className="border bg-card p-3 lg:p-4">
         <div className="flex flex-wrap items-end justify-between gap-x-3 gap-y-1">
@@ -229,6 +243,16 @@ export function ResultsPanel({ result, def, mode, bars, running, onPickTrade, pi
             {" · "}ขาขึ้น {Math.round((r.htf.bullBars / Math.max(1, evalCount)) * 100)}% / ขาลง {Math.round((r.htf.bearBars / Math.max(1, evalCount)) * 100)}% ของช่วงประเมิน
             {r.htf.unknownBars > 0 && ` · ไม่มีข้อมูล ${HTF_LABELS[r.htf.interval]} ${r.htf.unknownBars.toLocaleString()} แท่ง (ไม่เปิดไม้)`}
           </p>
+        )}
+        {r.btc && (
+          <p className="mt-1 text-[10px] text-muted-foreground">
+            ดู BTC ด้วย: ไม่เข้า <b className="text-foreground">{r.btc.blocked.toLocaleString()}</b> สัญญาณที่สวนทิศของ BTC
+            {" · "}BTC เหนือค่าเฉลี่ย 200 วัน {Math.round((r.btc.bullBars / Math.max(1, evalCount)) * 100)}% ของช่วงประเมิน
+            {r.btc.unknownBars > 0 && ` · ไม่มีข้อมูล BTC ${r.btc.unknownBars.toLocaleString()} แท่ง (ไม่เปิดไม้)`}
+          </p>
+        )}
+        {calmAvg !== null && (
+          <p className="mt-1 text-[10px] text-muted-foreground">ลงเงินน้อยลงตอนแกว่งแรง: เฉลี่ยไม้ละ <b className="text-foreground">{Math.round(calmAvg * 100)}%</b> ของเงินที่มี</p>
         )}
         {lastReason && (
           <p className="mt-1.5 border-l-2 border-primary/50 bg-muted/40 px-2 py-1.5 text-[11px] leading-snug">

@@ -45,14 +45,20 @@ export function fmtBytes(n: number): string {
   return `${Math.max(1, Math.round(n / 1e3))} KB`;
 }
 
+/** Day only: "12 Mar 24" */
+export function fmtDay(ts: number): string {
+  return new Date(ts).toLocaleDateString("en-GB", { year: "2-digit", month: "short", day: "2-digit" });
+}
+
 export function toneClass(v: number): string {
   return v > 0 ? "text-up" : v < 0 ? "text-down" : "text-muted-foreground";
 }
 
 export const EXIT_REASON_LABEL: Record<string, string> = {
-  signal: "สัญญาณกลับทาง",
+  signal: "ออกตามสัญญาณ",
   stopLoss: "Stop Loss",
   takeProfit: "Take Profit",
   trailing: "Trailing Stop",
+  liquidation: "เงินหมด",
   end: "ปิดท้ายข้อมูล",
 };

@@ -59,6 +59,7 @@ function htfStates(def: IndicatorDef, htf: Bars, params: Params, interval: HtfIn
     let cur = 0;
     for (let j = 0; j < htf.length; j++) {
       if (sig[j] === 1 || sig[j] === -1) cur = sig[j];
+      else if (sig[j] && Math.sign(sig[j]) !== cur) cur = 0; // exit only: flat, no known side
       state[j] = cur;
     }
   }

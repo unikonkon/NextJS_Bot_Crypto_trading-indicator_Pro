@@ -1,29 +1,36 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BellRinging, BookmarkSimple, CaretDown, CaretRight, Faders, Flask, Funnel, Info, ListNumbers, Plus, Robot, SlidersHorizontal, X, Warning, Eye, EyeSlash } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
 import { Sheet } from "@/components/ui/sheet";
-import { INTERVAL_MINUTES, INTERVALS, type Interval } from "@/lib/types/kline";
+import { INTERVAL_MINUTES, INTERVALS, type Interval, type KlineData } from "@/lib/types/kline";
 import { toBars } from "@/lib/engine/math";
 import { detectTfMinutes, getIndicator, htfApplies, htfIndicator, htfIndicatorWarmup, htfWarmupBars, listIndicators, normalizeParams, warmupOf } from "@/lib/engine/registry";
 import { HTF_CHOICES, htfTrend, normalizeHtf } from "@/lib/engine/htf";
 import { getPool, AbortedError } from "@/lib/engine/worker/pool";
-import { DEFAULT_CONFIG, HTF_LABELS, type BacktestConfig, type BacktestResult, type Bars, type Trade, type PanePlot, type Params } from "@/lib/engine/types";
+import { BTC_FILTER, DEFAULT_CONFIG, HTF_LABELS, type BacktestConfig, type BacktestResult, type Bars, type ExtraSets, type HtfInterval, type Trade, type TradeMode, type PanePlot, type Params } from "@/lib/engine/types";
+import { BTC_WARM_DAYS, btcGate } from "@/lib/engine/btc";
 import { useKlineData } from "./lib/use-kline-data";
+import { CRYPTO_CONFIG, CRYPTO_INTERVAL, CRYPTO_STRATEGY, onNewDefaults, prepareDefaults, twoYearsAgo } from "./lib/defaults";
+import { filterForTimeframe } from "./lib/filter";
+import { DIRECTION_PARAM } from "@/lib/engine/indicators/position-machine";
+import { hasDirection, styleOf, withMode } from "./lib/styles";
+import { EMPTY_HISTORY, historyReducer, snapshot, type ChartSetup } from "./lib/try-history";
 import { MAX_STORED_BARS } from "./lib/kline-store";
 import { useHtfSets, type HtfWant } from "./lib/use-htf-data";
 import { useLocalState } from "./lib/use-local-state";
 import { useMediaQuery } from "./lib/use-media";
 import { IntervalBar, TopBar } from "./ui/top-bar";
-import { SignalBanner, StatsStrip } from "./ui/summary";
+import { SignalBanner, StatsStrip, type BtcStatus } from "./ui/summary";
 import { DataSheet } from "./ui/data-sheet";
 import PriceChart, { type ChartIndicator } from "./ui/price-chart";
 import { IndicatorPicker } from "./ui/indicator-picker";
 import { IndicatorList } from "./ui/indicator-info";
 import { StrategyPanel, type HtfStatus } from "./ui/strategy-panel";
+import { TryPanel, type TryChange } from "./ui/try-panel";
 import { ResultsPanel } from "./ui/results-panel";
 import { SymbolPicker } from "./ui/symbol-picker";
 import { LabTestSheet } from "./ui/lab-test-sheet";
@@ -35,6 +42,7 @@ import { listSaved, makeSaved, onSavedChange, putSaved, readStartup, replaceSave
 
 /** Upper bound of bars fetched (evaluation window + warm-up) — 50 Binance requests */
 const MAX_BARS = 50_000;
+const DAY = 86_400_000;
 
 /** `next` is `prev` with bars added at the end (the last one may have moved — it was still forming) */
 function extendsBars(next: Bars, prev: Bars): boolean {
@@ -47,14 +55,24 @@ export default function KlinesPage() {
   const data = useKlineData();
 
   // ─── Persisted preferences ────────────────────────────────
+  // Before they are read below (effects run in this order)
+  useEffect(prepareDefaults, []);
   const [symbol, setSymbol] = useLocalState("klines.symbol", "BTCUSDT");
-  const [interval, setInterval] = useLocalState<Interval>("klines.interval", "1h");
+  const [interval, setInterval] = useLocalState<Interval>("klines.interval", CRYPTO_INTERVAL);
   const [limit, setLimit] = useLocalState("klines.limit", 1000);
   /** A quick range up to the present ("1 year"…) chosen instead of the latest N bars: from this time on (null = latest N) */
   const [rangeFrom, setRangeFrom] = useLocalState<number | null>("klines.rangeFrom", null);
-  const [strategyId, setStrategyId] = useLocalState("klines.strategy", "supertrend");
+  /** That start is the app's own (two years), not a period picked by hand: short timeframes load less of it */
+  const [rangeAuto, setRangeAuto] = useLocalState("klines.rangeAuto", false);
+  /** Timeframe the big-trend filter returns to when the chart leaves the daily one (see filterForTimeframe) */
+  const [htfBack, setHtfBack] = useLocalState<HtfInterval | null>("klines.htfBack", null);
+  /** Offer the new starting setup once, on a device that was used before it existed */
+  const [offerDefaults, setOfferDefaults] = useLocalState("klines.newDefaultsHint", false);
+  /** Strip under the chart: when the setup before the last change held a position */
+  const [showBefore, setShowBefore] = useLocalState("klines.showBefore", true);
+  const [strategyId, setStrategyId] = useLocalState("klines.strategy", CRYPTO_STRATEGY);
   const [paramsById, setParamsById] = useLocalState<Record<string, Params>>("klines.params", {});
-  const [config, setConfig] = useLocalState<BacktestConfig>("klines.config", DEFAULT_CONFIG);
+  const [config, setConfig] = useLocalState<BacktestConfig>("klines.config", CRYPTO_CONFIG);
   const [favorites, setFavorites] = useLocalState<string[]>("klines.favorites", []);
   const [overlayIds, setOverlayIds] = useLocalState<string[]>("klines.overlays", []);
   const [showTrades, setShowTrades] = useLocalState("klines.showTrades", true);
@@ -70,6 +88,8 @@ export default function KlinesPage() {
   // ─── UI state ─────────────────────────────────────────────
   /** Strategy settings: a sheet below `lg` (the page there is chart + results); a column beside the chart from `lg` up */
   const [strategyOpen, setStrategyOpen] = useState(false);
+  /** Shelf of styles with pictures and results */
+  const [shelfOpen, setShelfOpen] = useState(false);
   const [picker, setPicker] = useState<null | "strategy" | "overlay">(null);
   const [dataOpen, setDataOpen] = useState(false);
   const [dataTab, setDataTab] = useState<"latest" | "range" | "csv" | undefined>(undefined);
@@ -86,7 +106,12 @@ export default function KlinesPage() {
     setParamsById((prev) => ({ ...prev, [def.id]: { ...normalizeParams(def, prev[def.id]), [key]: v } }));
   }, [def, setParamsById]);
   const resetParams = useCallback(() => {
-    setParamsById((prev) => { const next = { ...prev }; delete next[def.id]; return next; });
+    // The direction is a choice of its own, not one of the numbers being reset
+    setParamsById((prev) => {
+      const next = { ...prev };
+      delete next[def.id];
+      return hasDirection(def) ? { ...next, [def.id]: { ...normalizeParams(def, {}), [DIRECTION_PARAM.key]: normalizeParams(def, prev[def.id])[DIRECTION_PARAM.key] } } : next;
+    });
   }, [def, setParamsById]);
   const toggleFavorite = useCallback((id: string) => {
     setFavorites((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
@@ -123,7 +148,12 @@ export default function KlinesPage() {
   useEffect(() => { desiredRef.current = desiredTotal; }, [desiredTotal]);
   const requestedRef = useRef("");
   const rangeFromRef = useRef(rangeFrom);
-  useEffect(() => { rangeFromRef.current = rangeFrom; }, [rangeFrom]);
+  const rangeAutoRef = useRef(rangeAuto);
+  useEffect(() => { rangeFromRef.current = rangeFrom; rangeAutoRef.current = rangeAuto; }, [rangeFrom, rangeAuto]);
+  /** Where a range up to now starts on `tf`: two years of 1-minute bars would be a million — the app's own period is cut to what loads quickly */
+  const rangeStart = useCallback((from: number, tf: Interval) => (
+    rangeAutoRef.current ? Math.max(from, Math.floor((Date.now() - MAX_BARS * INTERVAL_MINUTES[tf] * 60_000) / DAY) * DAY) : from
+  ), []);
 
   /** Market switched to match data that is loaded separately (a CSV file, a saved range) — that change must not fetch "latest" ("*" = whatever the market is) */
   const csvMarketRef = useRef("");
@@ -134,16 +164,20 @@ export default function KlinesPage() {
     if (csvMarketRef.current === "*" || csvMarketRef.current === `${symbol}|${interval}`) { csvMarketRef.current = ""; return; }
     csvMarketRef.current = "";
     const src = sourceRef.current;
-    if (src?.kind === "range") { loadRange(symbol, interval, src.start, src.toNow ? Date.now() : src.end, src.toNow); return; }
+    if (src?.kind === "range") {
+      if (src.toNow) loadRange(symbol, interval, rangeStart(rangeFromRef.current ?? src.start, interval), Date.now(), true);
+      else loadRange(symbol, interval, src.start, src.end, false);
+      return;
+    }
     // First load of a visit: the range chosen last time, up to now (unless this timeframe makes it too long to store)
     const from = src ? null : rangeFromRef.current;
-    if (from !== null && (Date.now() - from) / (INTERVAL_MINUTES[interval] * 60_000) <= MAX_STORED_BARS) {
-      loadRange(symbol, interval, from, Date.now(), true);
+    if (from !== null && (Date.now() - rangeStart(from, interval)) / (INTERVAL_MINUTES[interval] * 60_000) <= MAX_STORED_BARS) {
+      loadRange(symbol, interval, rangeStart(from, interval), Date.now(), true);
       return;
     }
     requestedRef.current = `${symbol}|${interval}|${desiredRef.current}`;
     loadLatest(symbol, interval, desiredRef.current);
-  }, [ready, symbol, interval, loadLatest, loadRange]);
+  }, [ready, symbol, interval, loadLatest, loadRange, rangeStart]);
 
   // Fetch more history when a strategy needs a longer warm-up than what is loaded
   useEffect(() => {
@@ -177,9 +211,34 @@ export default function KlinesPage() {
     ltfMinutes: dataTfMinutes,
     attempt: data.loadedAt?.getTime(),
   });
+  // "Look at BTC too": BTC's daily candles, whatever coin is on the chart
+  const btcOn = !!config.btcFilter;
+  const btcWants = useMemo<HtfWant[]>(() => (btcOn ? [{ interval: BTC_FILTER.interval, warmBars: BTC_WARM_DAYS }] : []), [btcOn]);
+  const btc = useHtfSets({
+    symbol: BTC_FILTER.symbol,
+    wants: btcWants,
+    firstTime: bars.length ? bars.time[0] : null,
+    lastTime: bars.length ? bars.time[bars.length - 1] : null,
+    ltfMinutes: dataTfMinutes,
+    attempt: data.loadedAt?.getTime(),
+  });
+  const btcKlines = btcOn ? btc.sets[BTC_FILTER.interval] ?? null : null;
+  const btcError = btcOn && btc.error ? `โหลดข้อมูล BTC รายวันไม่สำเร็จ: ${btc.error.message}` : null;
+  const btcStatus = useMemo<BtcStatus | null>(() => {
+    if (!btcOn) return null;
+    const state = btcKlines && bars.length ? btcGate(bars, toBars(btcKlines), dataTfMinutes)[bars.length - 1] : null;
+    return { loading: !btcKlines && !btcError, error: btcError, state };
+  }, [btcOn, btcKlines, btcError, bars, dataTfMinutes]);
+
   const htfKlines = htfActive ? htf.sets[htfCfg.interval] ?? null : null;
-  const htfError = htf.error ? `โหลดข้อมูล ${HTF_LABELS[htf.error.interval]} ไม่สำเร็จ: ${htf.error.message}` : null;
-  const htfReady = !htfActive || !!htfKlines;
+  const htfError = htfActive && htf.error?.interval === htfCfg.interval ? `โหลดข้อมูล ${HTF_LABELS[htf.error.interval]} ไม่สำเร็จ: ${htf.error.message}` : null;
+  const htfReady = (!htfActive || !!htfKlines) && (!btcOn || !!btcKlines);
+  /** Only what this setup uses: candles kept for another filter must not restart the test */
+  const htfTf = htfCfg.interval;
+  const sets = useMemo<ExtraSets<KlineData[]>>(
+    () => ({ ...(htfKlines ? { [htfTf]: htfKlines } : {}), ...(btcKlines ? { btc: btcKlines } : {}) }),
+    [htfTf, htfKlines, btcKlines],
+  );
   const htfBars = useMemo(() => (htfKlines ? toBars(htfKlines) : null), [htfKlines]);
   const trend = useMemo(
     () => (htfActive && htfBars && bars.length
@@ -216,7 +275,7 @@ export default function KlinesPage() {
   // ─── Single backtest (auto-runs on the worker pool, debounced) ──
   const [single, setSingle] = useState<{ bars: Bars; dataId: number; result: BacktestResult } | null>(null);
   /** Everything one run depends on — a new object whenever any of it changes */
-  const job = useMemo(() => ({ bars, dataId: data.dataId, def, params, config, evalBars, sets: htf.sets }), [bars, data.dataId, def, params, config, evalBars, htf.sets]);
+  const job = useMemo(() => ({ bars, dataId: data.dataId, def, params, config, evalBars, sets }), [bars, data.dataId, def, params, config, evalBars, sets]);
   /** The job that finished last, and its error (validation / not enough data) */
   const [settled, setSettled] = useState<{ job: object; error: string | null } | null>(null);
 
@@ -226,8 +285,24 @@ export default function KlinesPage() {
 
   // Must run before the backtest effect below so jobs see the new higher-timeframe bars
   useEffect(() => {
-    getPool().setHtf(htf.sets);
-  }, [htf.sets]);
+    getPool().setHtf(sets);
+  }, [sets]);
+
+  // ─── Before / after: every setup that gave a result, to compare with and go back to ──
+  const [history, record] = useReducer(historyReducer, EMPTY_HISTORY);
+  /** Raised when other data is chosen by hand: results on it are not comparable with the ones before */
+  const [dataEpoch, setDataEpoch] = useState(0);
+  const settledRef = useRef<(job: { bars: Bars; def: typeof def; params: Params; config: BacktestConfig }, r: BacktestResult) => void>(() => {});
+  useEffect(() => {
+    settledRef.current = (j, r) => {
+      const src = data.source;
+      // Bars of the market shown before are still on screen while another one loads
+      const same = src?.kind === "csv" ? true : data.market?.symbol === symbol && data.market.interval === interval;
+      if (!src || !same || data.loading || !j.bars.length) return;
+      const setup: ChartSetup = { strategyId: j.def.id, params: j.params, config: j.config, interval, source: src };
+      record({ type: "settled", market: `${src.kind === "csv" ? src.file : symbol}|${dataEpoch}`, snap: snapshot(setup, r, j.bars) });
+    };
+  });
 
   useEffect(() => {
     // nothing to test yet, or waiting for the higher-timeframe bars (or they failed to load)
@@ -236,7 +311,7 @@ export default function KlinesPage() {
     const t = setTimeout(() => {
       getPool()
         .run({ indicatorId: job.def.id, params: job.params, config: job.config, full: true, evalBars: job.evalBars }, ctrl.signal)
-        .then((result) => { if (!ctrl.signal.aborted) { setSingle({ bars: job.bars, dataId: job.dataId, result }); setSettled({ job, error: null }); } })
+        .then((result) => { if (!ctrl.signal.aborted) { setSingle({ bars: job.bars, dataId: job.dataId, result }); setSettled({ job, error: null }); settledRef.current(job, result); } })
         .catch((err) => {
           if (err instanceof AbortedError || ctrl.signal.aborted) return;
           setSingle(null);
@@ -247,8 +322,9 @@ export default function KlinesPage() {
   }, [job, htfReady]);
 
   const waitingHtf = bars.length > 0 && !htfReady;
-  const running = bars.length === 0 ? false : waitingHtf ? !htfError : settled?.job !== job;
-  const runError = waitingHtf ? htfError : settled?.error ?? null;
+  const running = bars.length === 0 ? false : waitingHtf ? !(htfError ?? btcError) : settled?.job !== job;
+  const filterError = htfError ?? btcError;
+  const runError = waitingHtf ? filterError : settled?.error ?? null;
 
   // A result only belongs to the bars it was computed on — or to the same bars with newer ones added at the end,
   // where it stays on screen until the new one is ready
@@ -317,6 +393,7 @@ export default function KlinesPage() {
         if (e.params || overlays) {
           setParamsById((prev) => ({ ...prev, ...Object.fromEntries((overlays ?? []).map((o) => [o.id, o.params])), ...(e.params ? { [e.indicatorId]: e.params } : {}) }));
         }
+        // Older saved setups lack the newer options: those are off, whatever the current starting setup says
         if (e.config) setConfig({ ...DEFAULT_CONFIG, ...e.config });
         if (overlays) setOverlayIds(overlays.map((o) => o.id).filter((id) => !!getIndicator(id)));
         if (e.data?.kind === "latest") {
@@ -329,7 +406,7 @@ export default function KlinesPage() {
         } else if (e.data && e.symbol && tf) {
           csvMarketRef.current = `${e.symbol}|${tf}`;
           loadRange(e.symbol, tf, e.data.start, e.data.toNow ? Date.now() : e.data.end, e.data.toNow);
-          if (e.data.toNow) setRangeFrom(e.data.start);
+          if (e.data.toNow) { setRangeFrom(e.data.start); setRangeAuto(false); }
         }
         if (e.symbol) setSymbol(e.symbol);
         if (tf) setInterval(tf);
@@ -338,7 +415,95 @@ export default function KlinesPage() {
       setReady(true);
     });
     return () => { alive = false; };
-  }, [setError, setStrategyId, setParamsById, setConfig, setOverlayIds, setLimit, setRangeFrom, setSymbol, setInterval, loadCsv, loadRange]);
+  }, [setError, setStrategyId, setParamsById, setConfig, setOverlayIds, setLimit, setRangeFrom, setRangeAuto, setSymbol, setInterval, loadCsv, loadRange]);
+
+  // ─── Changing the setup: from the buttons, the settings, the timeframe bar, and back again ──
+  /** Another timeframe from the header: the filter moves along, the data follows the usual rules */
+  const changeInterval = useCallback((tf: Interval) => {
+    const next = filterForTimeframe(normalizeHtf(config.htf), htfBack, INTERVAL_MINUTES[tf]);
+    setHtfBack(next.back);
+    if (next.htf.interval !== config.htf.interval) setConfig((c) => ({ ...c, htf: next.htf }));
+    setInterval(tf);
+  }, [config.htf, htfBack, setHtfBack, setConfig, setInterval]);
+
+  /** `source`: the bars to show it on, when they are not the ones on screen */
+  const applyChange = useCallback((c: TryChange) => {
+    const id = c.strategyId ?? def.id;
+    if (id !== def.id) setStrategyId(id);
+    if (c.params) setParamsById((prev) => ({ ...prev, [id]: c.params! }));
+    if (c.config) setConfig(c.config);
+    const tf = c.interval ?? interval;
+    const cur = data.source;
+    const src = c.source ?? cur;
+    if (tf !== interval) {
+      const h = normalizeHtf(config.htf);
+      setHtfBack(filterForTimeframe(h, htfBack, INTERVAL_MINUTES[tf]).back);
+    } else if (c.config?.htf?.interval === "1w" && config.htf?.interval && config.htf.interval !== "1w") {
+      setHtfBack(config.htf.interval); // raised to weekly by a filter button on a daily chart
+    }
+    const sameData = !src || (src.kind === "latest" ? cur?.kind === "latest" : cur?.kind === src.kind && src.kind === "range" && cur.kind === "range" && cur.start === src.start && !!cur.toNow === !!src.toNow);
+    if ((tf === interval && sameData) || !src || src.kind === "csv") return;
+    // Loaded right here with its own period — the market effect must not load on top
+    if (tf !== interval) { csvMarketRef.current = `${symbol}|${tf}`; setInterval(tf); }
+    if (src.kind === "latest") {
+      setRangeFrom(null);
+      requestedRef.current = `${symbol}|${tf}|${src.limit}`;
+      loadLatest(symbol, tf, src.limit);
+    } else {
+      if (src.toNow && cur?.kind !== "range") { setRangeFrom(src.start); setRangeAuto(true); }
+      loadRange(symbol, tf, src.start, src.toNow ? Date.now() : src.end, src.toNow);
+    }
+  }, [def.id, interval, data.source, config.htf, htfBack, symbol, setStrategyId, setParamsById, setConfig, setHtfBack, setInterval, setRangeFrom, setRangeAuto, loadLatest, loadRange]);
+
+  const before = history.prev[history.prev.length - 1] ?? null;
+  const undo = useCallback(() => {
+    if (!before) return;
+    record({ type: "undo" });
+    applyChange(before);
+  }, [before, applyChange]);
+
+  const setMode = useCallback((mode: TradeMode) => {
+    const x = withMode(def, params, config, mode);
+    applyChange({ params: x.params, config: x.config });
+  }, [def, params, config, applyChange]);
+
+  /** The app's new starting setup; the setup in use stays one "back" away */
+  const applyDefaults = useCallback(() => {
+    const d = getIndicator(CRYPTO_STRATEGY)!;
+    setHtfBack(null);
+    setRangeAuto(true);
+    setRangeFrom(twoYearsAgo());
+    applyChange({ strategyId: d.id, params: normalizeParams(d, {}), config: CRYPTO_CONFIG, interval: CRYPTO_INTERVAL, source: { kind: "range", start: twoYearsAgo(), end: 0, toNow: true } });
+    setOfferDefaults(false);
+  }, [applyChange, setHtfBack, setRangeAuto, setRangeFrom, setOfferDefaults]);
+  const onDefaults = onNewDefaults(def.id, params, normalizeParams(def, {}), config, interval);
+
+  /** Grey strip: when the setup before held a position (Short below the line) */
+  const beforePanes = useMemo<PanePlot[]>(() => {
+    if (!showBefore || !before || !bars.length) return [];
+    // 0 (not nothing) while it was out, so the strip keeps its name in view
+    const values: number[] = new Array(bars.length).fill(0);
+    let k = 0;
+    for (let i = 0; i < bars.length; i++) {
+      const t = bars.time[i];
+      while (k < before.spans.length && before.spans[k].to <= t) k++;
+      const s = before.spans[k];
+      if (s && s.from <= t) values[i] = s.side === "long" ? 1 : -1;
+    }
+    const color = "rgba(148,163,184,0.55)";
+    return [{ title: "ก่อนปรับถืออยู่", series: [{ kind: "histogram", title: "ก่อนปรับถืออยู่", color, values, colors: values.map((v) => (v ? color : null)) }] }];
+  }, [showBefore, before, bars]);
+  /** Bars for the panel's timeframe buttons: from the chosen start, also where this timeframe loads less of it */
+  const panelSource = useMemo(() => (
+    data.source?.kind === "range" && data.source.toNow && rangeFrom !== null ? { ...data.source, start: rangeFrom } : data.source
+  ), [data.source, rangeFrom]);
+  const tradeMode: TradeMode = result?.engine === "exposure" ? result.direction : config.mode;
+  const shownName = styleOf(def.id)?.name ?? def.name;
+  const strips = useMemo(() => [...beforePanes, ...htfPanes], [beforePanes, htfPanes]);
+
+  /** Candle still open when it was loaded → when it closes */
+  const lastKline = data.klines[data.klines.length - 1];
+  const formingUntil = lastKline && data.loadedAt && lastKline.closeTime > data.loadedAt.getTime() ? lastKline.closeTime + 1 : null;
 
   // ─── Send the current strategy to the trading bot (/trading/Binance) ──
   const [sentPreset, setSentPreset] = useState<{ id: string; key: string } | null>(null);
@@ -484,6 +649,14 @@ export default function KlinesPage() {
         onOpenPicker={() => setPicker("strategy")}
         config={config}
         onConfig={setConfig}
+        onMode={setMode}
+        onToggleHtf={(on) => {
+          const next = filterForTimeframe({ ...normalizeHtf(config.htf), enabled: on }, htfBack, dataTfMinutes);
+          setHtfBack(next.back);
+          setConfig((c) => ({ ...c, htf: next.htf }));
+        }}
+        btc={btcStatus}
+        onUseDefaults={onDefaults ? undefined : applyDefaults}
         result={result}
         running={running || data.loading}
         runError={data.loading ? null : runError}
@@ -531,7 +704,7 @@ export default function KlinesPage() {
       <TopBar
         symbol={symbol}
         interval={interval}
-        onInterval={setInterval}
+        onInterval={changeInterval}
         lastClose={lastClose}
         changePct={changePct}
         barCount={evalBars ?? bars.length}
@@ -548,13 +721,24 @@ export default function KlinesPage() {
         </div>
       )}
 
+      {offerDefaults && !onDefaults && (
+        <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-x-3 gap-y-2 border-b bg-primary/5 px-4 py-2.5 text-xs">
+          <p className="min-w-0 flex-1 basis-60 leading-snug">
+            <b>แอปมีชุดเริ่มต้นใหม่</b> ทะลุกรอบบนแล้วตาม · แท่ง 4 ชม. · ซื้ออย่างเดียว · กรองเทรนด์ใหญ่ · ย้อนหลัง 2 ปี
+            <span className="text-muted-foreground"> ตอนนี้ยังใช้ค่าเดิมของคุณอยู่</span>
+          </p>
+          <button type="button" onClick={applyDefaults} className="h-9 shrink-0 rounded-lg bg-primary px-3 font-medium text-primary-foreground hover:bg-primary/90">ใช้ชุดนี้</button>
+          <button type="button" onClick={() => setOfferDefaults(false)} className="h-9 shrink-0 rounded-lg border px-3 hover:bg-muted">ใช้ค่าเดิมต่อ</button>
+        </div>
+      )}
+
       <main className="mx-auto max-w-[1600px] p-3 lg:grid lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-4 lg:p-4">
         {/* ═══ Chart + results — one column, read top to bottom ═══ */}
         <div className="min-w-0 space-y-3">
           {/* Phones: the timeframes are the first row of the page (the header carries them from `lg` up) */}
-          <IntervalBar interval={interval} onInterval={setInterval} className="lg:hidden" />
+          <IntervalBar interval={interval} onInterval={changeInterval} className="lg:hidden" />
 
-          <SignalBanner result={result} busy={busyText} error={data.loading ? null : runError} live={liveData} name={def.name} filter={htfStatus} />
+          <SignalBanner result={result} busy={busyText} error={data.loading ? null : runError} live={liveData} name={shownName} filter={htfStatus} btc={btcStatus} formingUntil={formingUntil} trades={tradeMode} />
 
           <section ref={chartRef} className="scroll-mt-20 overflow-clip rounded-xl border bg-card">
             {/* Chart toolbar */}
@@ -563,11 +747,11 @@ export default function KlinesPage() {
               <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none]">
                 <button
                   type="button"
-                  onClick={() => setPicker("strategy")}
+                  onClick={() => setShelfOpen(true)}
                   className="flex h-9 max-w-[44vw] shrink-0 items-center gap-1.5 bg-primary px-2.5 text-xs font-semibold text-primary-foreground sm:max-w-none"
-                  title={`เปลี่ยน indicator ของกลยุทธ์ · ${def.name}`}
+                  title={`เปลี่ยนสไตล์ · ${def.name}`}
                 >
-                  <Faders size={14} className="shrink-0" /> <span className="truncate">{def.name}</span>
+                  <Faders size={14} className="shrink-0" /> <span className="truncate">{shownName}</span>
                 </button>
                 <button type="button" onClick={() => setStrategyOpen(true)}
                   className="flex h-9 shrink-0 items-center gap-1 border px-2.5 text-xs font-medium hover:bg-muted lg:hidden"
@@ -655,7 +839,7 @@ export default function KlinesPage() {
             )}
 
             {bars.length > 0 ? (
-              <PriceChart bars={bars} indicators={chartIndicators} trades={result?.trades ?? null} showTrades={showTrades} compact={!isDesktop} evalBars={evalBars} extraOverlays={htfOverlays} extraPanes={htfPanes} focus={focusNow} fitKey={String(data.dataId)} />
+              <PriceChart bars={bars} indicators={chartIndicators} trades={result?.trades ?? null} showTrades={showTrades} compact={!isDesktop} evalBars={evalBars} extraOverlays={htfOverlays} extraPanes={strips} focus={focusNow} fitKey={String(data.dataId)} />
             ) : (
               <div className="grid h-[320px] place-items-center px-4 text-center text-xs text-muted-foreground lg:h-[460px]">
                 {data.loading ? `กำลังโหลด ${symbol} ${interval}…${data.progress ? ` ${data.progress.toLocaleString()} แท่ง` : ""}` : "ยังไม่มีข้อมูล — กดปุ่ม “ข้อมูล” ด้านบน"}
@@ -671,6 +855,17 @@ export default function KlinesPage() {
           </section>
 
           <StatsStrip result={result} dim={running || data.loading} onClick={showResults} />
+
+          <TryPanel
+            def={def} params={params} config={config} interval={interval} paramsById={paramsById} htfBack={htfBack}
+            symbol={csvSymbol ?? symbol} source={panelSource} klines={data.klines} dataId={data.dataId} tfMinutes={dataTfMinutes} evalBars={evalBars} sets={sets}
+            result={result} running={running || data.loading}
+            before={before} now={history.cur} steps={history.prev.length} onUndo={undo} onApply={applyChange}
+            showBefore={showBefore} onShowBefore={setShowBefore}
+            shelfOpen={shelfOpen} onShelf={setShelfOpen}
+            onAllIndicators={() => { setShelfOpen(false); setPicker("strategy"); }}
+            onSettings={() => setStrategyOpen(true)}
+          />
 
           {/* Phones: what to do with this strategy (from `lg` up the same actions end the settings column) */}
           <div className="flex gap-2 lg:hidden">
@@ -704,7 +899,7 @@ export default function KlinesPage() {
       </main>
 
       {/* ═══ Phones / tablets: strategy settings in a sheet ═══ */}
-      <Sheet open={strategyOpen && !isDesktop} onClose={() => setStrategyOpen(false)} title="ตั้งค่ากลยุทธ์" description="ผลทดสอบคำนวณใหม่ทุกครั้งที่ปรับค่า">
+      <Sheet open={strategyOpen && !isDesktop} onClose={() => setStrategyOpen(false)} title="ตั้งค่าละเอียด" description="ผลทดสอบคำนวณใหม่ทุกครั้งที่ปรับค่า">
         {strategySettings}
       </Sheet>
 
@@ -778,6 +973,7 @@ export default function KlinesPage() {
         onLatest={(l) => {
           setLimit(l);
           setRangeFrom(null);
+          setDataEpoch((n) => n + 1);
           const total = Math.min(MAX_BARS, l + neededWarmup);
           requestedRef.current = `${symbol}|${interval}|${total}`;
           loadLatest(symbol, interval, total);
@@ -785,7 +981,8 @@ export default function KlinesPage() {
         warmup={neededWarmup}
         onRange={(s, e, toNow) => {
           // Only a range up to now is remembered: opening the page is meant to show the present
-          if (toNow) setRangeFrom(s);
+          if (toNow) { setRangeFrom(s); setRangeAuto(false); }
+          setDataEpoch((n) => n + 1);
           loadRange(symbol, interval, s, e, toNow);
         }}
         storeUse={data.storeUse}

@@ -8,6 +8,11 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { engineOf, sourceOf } from "@/lib/engine/registry";
 import { SourceBadge } from "./indicator-picker";
+import { allowed, type BtcStatus } from "./summary";
+import { Switch } from "@/components/ui/switch";
+import { withExtras } from "@/lib/engine/labels";
+import { DIRECTION_PARAM } from "@/lib/engine/indicators/position-machine";
+import { hasDirection } from "../lib/styles";
 import {
   CATEGORY_LABELS,
   SOURCE_LABELS,
@@ -31,6 +36,13 @@ interface Props {
   onOpenPicker: () => void;
   config: BacktestConfig;
   onConfig: (c: BacktestConfig) => void;
+  /** Trade direction — kept in the trade settings, or in the strategy's own parameter when it has one */
+  onMode: (m: TradeMode) => void;
+  /** Turn the big-trend filter on / off, keeping which one it is */
+  onToggleHtf: (on: boolean) => void;
+  btc: BtcStatus | null;
+  /** Switch to the app's new starting setup (absent = it is already in use) */
+  onUseDefaults?: () => void;
   result: BacktestResult | null;
   running: boolean;
   /** Error from the last run (validation / not enough data) */
@@ -201,15 +213,16 @@ export interface HtfStatus {
 }
 
 /** The applied higher-timeframe filter — found in the test lab, shown and removable here */
-function HtfCard({ status, onClear, onFind }: { status: HtfStatus; onClear: () => void; onFind: () => void }) {
+function HtfCard({ status, mode, onToggle, onClear, onFind }: { status: HtfStatus; mode: TradeMode; onToggle: (on: boolean) => void; onClear: () => void; onFind: () => void }) {
   if (!status.enabled) {
     return (
       <div className="flex items-center gap-3 border border-dashed px-3 py-2.5">
         <Funnel size={16} className="shrink-0 text-muted-foreground" />
         <p className="min-w-0 flex-1 text-[10px] leading-snug text-muted-foreground">
-          ไม่ใช้ตัวกรอง · ให้ห้องทดสอบลองตัวกรอง + timeframe ชุดแนะนำกับกลยุทธ์นี้ แล้วเปิดคู่ที่ดีสุดกลับมาบนกราฟ
+          ไม่ใช้ตัวกรอง · เปิดเพื่อใช้ {status.label} หรือให้ห้องทดสอบหาตัวที่เข้ากับกลยุทธ์นี้
         </p>
         <Button variant="outline" size="sm" onClick={onFind}>หาคู่ <CaretRight size={12} /></Button>
+        <Switch checked={false} onChange={() => onToggle(true)} aria-label="ใช้ตัวกรองเทรนด์ใหญ่" />
       </div>
     );
   }
@@ -230,9 +243,9 @@ function HtfCard({ status, onClear, onFind }: { status: HtfStatus; onClear: () =
       ) : (
         <p className="flex flex-wrap items-center gap-x-1.5 text-[11px]">
           {status.state === 1 ? (
-            <b className="inline-flex items-center gap-1 text-up"><TrendUp size={13} weight="bold" /> ขาขึ้น · เปิดได้เฉพาะ Long</b>
+            <b className="inline-flex items-center gap-1 text-up"><TrendUp size={13} weight="bold" /> ขาขึ้น · {allowed(1, mode)}</b>
           ) : status.state === -1 ? (
-            <b className="inline-flex items-center gap-1 text-down"><TrendDown size={13} weight="bold" /> ขาลง · เปิดได้เฉพาะ Short</b>
+            <b className="inline-flex items-center gap-1 text-down"><TrendDown size={13} weight="bold" /> ขาลง · {allowed(-1, mode)}</b>
           ) : (
             <b className="text-muted-foreground">ยังไม่ทราบทิศ · ไม่เปิดไม้</b>
           )}
@@ -272,15 +285,30 @@ function StopField({ label, rule, onChange, tone }: { label: string; rule: StopR
   );
 }
 
+function BtcCard({ on, status, onToggle }: { on: boolean; status: BtcStatus | null; onToggle: (on: boolean) => void }) {
+  return (
+    <div className={cn("flex items-start gap-3 border px-3 py-2.5", on ? "border-primary/50 bg-muted/30" : "border-dashed")}>
+      <div className="min-w-0 flex-1">
+        <p className="text-[11px] font-semibold">ดู BTC ด้วย</p>
+        <p className="mt-0.5 text-[10px] leading-snug text-muted-foreground">ซื้อเฉพาะตอน BTC ปิดวันเหนือค่าเฉลี่ย 200 วัน และชอร์ตเฉพาะตอนอยู่ใต้เส้น ใช้กับทุกเหรียญ ไม้ที่ถืออยู่ไม่ถูกบังคับปิด</p>
+        {on && status?.error && <p className="mt-0.5 text-[10px] text-down">{status.error}</p>}
+      </div>
+      <Switch checked={on} onChange={onToggle} aria-label="ดู BTC ด้วย" />
+    </div>
+  );
+}
+
 export function StrategyPanel(props: Props) {
+  const { onMode, onToggleHtf, btc, onUseDefaults } = props;
   const { def, params, onParam, onResetParams, onOpenPicker, config, onConfig, result, running, runError, warmup, evalBars, onShowResults, htf, onClearHtf, onFindHtf, onSendToBot, sentPresetId, onSave, saved } = props;
-  const paramsChanged = def.params.some((p) => !p.locked && params[p.key] !== p.default);
+  const paramsChanged = def.params.some((p) => !p.locked && p.key !== DIRECTION_PARAM.key && params[p.key] !== p.default);
   const noExit = !config.exitOnOpposite && config.stopLoss.kind === "none" && config.takeProfit.kind === "none" && config.trailing.kind === "none";
   const engine = engineOf(def, params);
   const exposure = engine.kind === "exposure";
   const source = sourceOf(def);
   const defaultFill: FillMode = def.defaultFill ?? "close";
-  const visibleParams = def.params.filter((pd) => !pd.visibleWhen || (params[pd.visibleWhen.key] ?? 0) === pd.visibleWhen.value);
+  const ownDirection = hasDirection(def);
+  const visibleParams = def.params.filter((pd) => pd.key !== DIRECTION_PARAM.key && (!pd.visibleWhen || (params[pd.visibleWhen.key] ?? 0) === pd.visibleWhen.value));
 
   return (
     <div className="space-y-5 p-4">
@@ -316,7 +344,14 @@ export function StrategyPanel(props: Props) {
       {/* 2. Direction */}
       <section className="space-y-2">
         <h3 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">2 · ทิศทางการเทรด</h3>
-        {exposure ? (
+        {exposure && ownDirection ? (
+          <>
+            <Segmented<TradeMode> size="lg" value={engine.direction} onChange={onMode} options={MODE_OPTIONS} aria-label="ทิศทางการเทรด" />
+            <p className="text-[10px] text-muted-foreground">
+              กลยุทธ์นี้จัดการจังหวะเข้า-ออกเอง · เข้า-ออกที่{FILL_LABEL[engine.fill ?? "nextOpen"]} · ชอร์ตต้องใช้ตลาด Futures
+            </p>
+          </>
+        ) : exposure ? (
           <div className="flex items-start gap-2 border px-3 py-2.5 text-[11px]">
             <LockSimple size={14} className="mt-px shrink-0 text-muted-foreground" />
             <span>
@@ -326,7 +361,7 @@ export function StrategyPanel(props: Props) {
           </div>
         ) : (
           <>
-            <Segmented<TradeMode> size="lg" value={config.mode} onChange={(mode) => onConfig({ ...config, mode })} options={MODE_OPTIONS} aria-label="ทิศทางการเทรด" />
+            <Segmented<TradeMode> size="lg" value={config.mode} onChange={onMode} options={MODE_OPTIONS} aria-label="ทิศทางการเทรด" />
             <p className="text-[10px] text-muted-foreground">{MODE_HELP[config.mode]}</p>
             <div className="space-y-1 pt-1">
               <span className="text-[11px] font-medium">ราคาที่ใช้เข้า-ออก</span>
@@ -351,7 +386,8 @@ export function StrategyPanel(props: Props) {
       {/* 2b. Higher-timeframe trend filter — applies to every strategy */}
       <section className="space-y-2">
         <h3 className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">ตัวกรองเทรนด์ใหญ่ (Multi-timeframe)</h3>
-        <HtfCard status={htf} onClear={onClearHtf} onFind={onFindHtf} />
+        <HtfCard status={htf} mode={exposure ? engine.direction : config.mode} onToggle={onToggleHtf} onClear={onClearHtf} onFind={onFindHtf} />
+        <BtcCard on={!!config.btcFilter} status={btc} onToggle={(btcFilter) => onConfig(withExtras(config, { btcFilter }))} />
       </section>
 
       {/* 3. Params */}
@@ -393,6 +429,21 @@ export function StrategyPanel(props: Props) {
             )}
           </>
         )}
+        <div className="space-y-1.5">
+          <span className="text-[11px] font-medium">เงินต่อไม้</span>
+          <Segmented<"full" | "calm">
+            size="sm"
+            value={config.sizing === "calm" ? "calm" : "full"}
+            onChange={(sizing) => onConfig(withExtras(config, { sizing }))}
+            options={[{ value: "full", label: "เต็มจำนวน" }, { value: "calm", label: "น้อยลงตอนแกว่งแรง" }]}
+            aria-label="เงินต่อไม้"
+          />
+          <p className="text-[10px] text-muted-foreground">
+            {config.sizing === "calm"
+              ? "ยิ่งแท่งแกว่งกว้าง ยิ่งลงเงินน้อย เพื่อให้แต่ละไม้เหวี่ยงใกล้เคียงกัน ผลขาดทุนสูงสุดมักเล็กลง กำไรก็มักเล็กลงด้วย"
+              : "ใช้เงินที่มีทั้งหมดทุกไม้ ได้เสียเต็มที่"}
+          </p>
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <label className="space-y-1">
             <span className="text-[11px] font-medium">ค่าธรรมเนียม / ฝั่ง (%)</span>
@@ -404,6 +455,16 @@ export function StrategyPanel(props: Props) {
           </label>
         </div>
       </section>
+
+      {onUseDefaults && (
+        <button type="button" onClick={onUseDefaults} className="flex min-h-11 w-full items-center gap-2 border px-3 py-2 text-left hover:bg-muted/50">
+          <ArrowCounterClockwise size={14} className="shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-xs font-medium">ใช้ค่าเริ่มต้นใหม่ของแอป</span>
+            <span className="block text-[10px] leading-snug text-muted-foreground">ทะลุกรอบบนแล้วตาม · แท่ง 4 ชม. · ซื้ออย่างเดียว · กรองเทรนด์ใหญ่ · ย้อนหลัง 2 ปี (ย้อนกลับได้)</span>
+          </span>
+        </button>
+      )}
 
       {/* Live result */}
       {/* stays at the bottom of the settings sheet (phones) while the values above are changed */}

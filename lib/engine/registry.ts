@@ -1,6 +1,7 @@
 import { INDICATORS } from "./indicators";
+import { btcGate } from "./btc";
 import { htfTrend, normalizeHtf, type HtfTrend } from "./htf";
-import { HTF_LABELS, HTF_MINUTES, type Bars, type Category, type ComputeContext, type HtfFilter, type HtfInterval, type IndicatorDef, type Params, type Source } from "./types";
+import { HTF_LABELS, HTF_MINUTES, type Bars, type Category, type ComputeContext, type ExtraSets, type HtfFilter, type HtfInterval, type IndicatorDef, type Params, type Source } from "./types";
 
 const BY_ID = new Map<string, IndicatorDef>();
 for (const def of INDICATORS) {
@@ -122,6 +123,8 @@ export function htfWarmupBars(f: HtfFilter): number {
 export class ComputeCache {
   private map = new Map<string, unknown>();
   private htf = new Map<HtfInterval, Bars>();
+  private btc: Bars | null = null;
+  private gate: { tfMinutes: number; state: Int8Array } | null = null;
   /** Higher-timeframe states by filter — a ranking grid cycles through many of them */
   private trends = new Map<string, HtfTrend>();
   constructor(private bars: Bars, private max = 40) {}
@@ -130,10 +133,19 @@ export class ComputeCache {
     return this.bars;
   }
 
-  /** Higher-timeframe bars of the same market, by interval (for the trend filter) */
-  setHtf(sets: Partial<Record<HtfInterval, Bars>>) {
-    this.htf = new Map(Object.entries(sets).filter(([, b]) => b && b.length) as [HtfInterval, Bars][]);
+  /** Higher-timeframe bars of the same market, by interval (trend filter), and BTC daily bars (BTC filter) */
+  setHtf(sets: ExtraSets<Bars>) {
+    this.htf = new Map(Object.entries(sets).filter(([k, b]) => k !== "btc" && b && b.length) as [HtfInterval, Bars][]);
+    this.btc = sets.btc?.length ? sets.btc : null;
     this.trends.clear();
+    this.gate = null;
+  }
+
+  /** BTC filter state per chart bar. Throws when its candles have not been loaded. */
+  btcGate(tfMinutes: number): Int8Array {
+    if (!this.btc) throw new Error("กำลังโหลดข้อมูล BTC รายวันสำหรับตัวกรอง BTC…");
+    if (this.gate?.tfMinutes !== tfMinutes) this.gate = { tfMinutes, state: btcGate(this.bars, this.btc, tfMinutes) };
+    return this.gate.state;
   }
 
   /**

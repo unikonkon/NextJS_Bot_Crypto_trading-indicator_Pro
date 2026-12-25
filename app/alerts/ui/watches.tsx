@@ -8,6 +8,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
 import { getIndicator } from "@/lib/engine/registry";
 import { normalizeHtf } from "@/lib/engine/htf";
+import { extrasText } from "@/lib/engine/labels";
 import { HTF_LABELS } from "@/lib/engine/types";
 import { INTERVAL_MINUTES } from "@/lib/types/kline";
 import type { BotPreset } from "@/lib/trading/presets";
@@ -55,6 +56,7 @@ function WatchCard({ w, now, busy, price, onPause, onRemove }: {
           <p className="text-[10px] text-muted-foreground">
             <b className="text-foreground">{p.symbol}</b> · {p.interval} · {w.market === "spot" ? "Spot (เฉพาะ Long)" : "Futures"}
             {htf.enabled && <> · <Funnel size={10} className="inline" /> {getIndicator(htf.indicator)?.name ?? htf.indicator} {HTF_LABELS[htf.interval]}</>}
+            {extrasText(p.config).map((x) => ` · ${x}`)}
           </p>
         </div>
         <div className="shrink-0 text-right">
@@ -144,7 +146,7 @@ function PresetRow({ p, market, watched, full, busy, botUses, onAdd, onDelete }:
       <div className="min-w-0 flex-1">
         <p className="truncate text-xs font-medium">{nameOf(p)}</p>
         <p className="text-[10px] text-muted-foreground">
-          <b className="text-foreground">{p.symbol}</b> · {p.interval} · {MODE_TEXT[presetDirection(p)]}
+          <b className="text-foreground">{p.symbol}</b> · {p.interval} · {MODE_TEXT[presetDirection(p)]}{extrasText(p.config).map((x) => ` · ${x}`)}
           {b && <> · ทดสอบได้ <span className={toneClass(b.totalReturnPct)}>{fmtPct(b.totalReturnPct)}</span></>}
         </p>
         {blocker && !watched && <p className="text-[10px] leading-snug text-warn">{blocker}</p>}

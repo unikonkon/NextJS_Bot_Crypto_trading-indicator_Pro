@@ -2,7 +2,7 @@ import type { KlineData } from "@/lib/types/kline";
 import { toBars } from "../math";
 import { ComputeCache } from "../registry";
 import { runJob, type JobOutput, type RunJob } from "../runner";
-import type { BacktestResult, BacktestSummary, Bars, HtfInterval } from "../types";
+import type { BacktestResult, BacktestSummary, Bars, ExtraSet, ExtraSets } from "../types";
 import type { WorkerRequest, WorkerResponse } from "./protocol";
 
 interface Task {
@@ -42,7 +42,7 @@ export class BacktestPool {
   private datasetId = 0;
   private klines: KlineData[] = [];
   private htfId = 0;
-  private htf: Partial<Record<HtfInterval, KlineData[]>> = {};
+  private htf: ExtraSets<KlineData[]> = {};
   private inlineCache: ComputeCache | null = null;
   private inlineMode = false;
   private inlineBusy = false;
@@ -98,8 +98,8 @@ export class BacktestPool {
     for (const s of this.slots) if (s.task) { s.task.aborted = true; s.task.reject(new AbortedError()); }
   }
 
-  /** Replace the higher-timeframe bars (by interval) used by the trend filter. Queued jobs are cancelled. */
-  setHtf(sets: Partial<Record<HtfInterval, KlineData[]>>): void {
+  /** Replace the bars used by the filters (higher timeframes by interval, BTC daily). Queued jobs are cancelled. */
+  setHtf(sets: ExtraSets<KlineData[]>): void {
     this.htfId++;
     this.htf = sets;
     this.inlineCache?.setHtf(this.htfBars());
@@ -108,7 +108,7 @@ export class BacktestPool {
     for (const t of stale) { t.aborted = true; t.reject(new AbortedError()); }
   }
 
-  private htfBars(): Partial<Record<HtfInterval, Bars>> {
+  private htfBars(): ExtraSets<Bars> {
     return Object.fromEntries(Object.entries(this.htf).map(([k, v]) => [k, toBars(v!)]));
   }
 
@@ -160,7 +160,7 @@ export class BacktestPool {
       if (!task) return;
       if (task.datasetId !== this.datasetId || task.htfId !== this.htfId) { task.reject(new AbortedError()); continue; }
       if (slot.htfId !== this.htfId) {
-        const sets = Object.entries(this.htf).map(([interval, klines]) => ({ interval: interval as HtfInterval, klines: klines! }));
+        const sets = Object.entries(this.htf).map(([interval, klines]) => ({ interval: interval as ExtraSet, klines: klines! }));
         slot.worker.postMessage({ type: "htf", htfId: this.htfId, sets } satisfies WorkerRequest);
         slot.htfId = this.htfId;
       }

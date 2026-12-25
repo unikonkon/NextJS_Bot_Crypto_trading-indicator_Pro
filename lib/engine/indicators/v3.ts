@@ -5,7 +5,7 @@
  */
 import { V3_REGISTRY, V3_PARAM_META, V3_STRATEGY_IDS, computeV3, type V3Result, type V3StrategyId } from "@/lib/indicators-v3";
 import { defineIndicator, type Category, type IndicatorDef, type ParamDef, type Source, type TradeMode } from "../types";
-import { autoPlot, levelLines, mergePlots } from "./legacy-plot";
+import { autoPlot, exitWhyOf, levelLines, mergePlots } from "./legacy-plot";
 
 function sourceOf(id: string): Source {
   if (id.startsWith("horizon_flow")) return "v4";
@@ -13,7 +13,7 @@ function sourceOf(id: string): Source {
   return "v3";
 }
 
-const CATEGORY: Record<Source, Category> = { v1: "trend", v2: "trend", v3: "volume", v4: "trend", v5: "structure", v6: "structure" };
+const CATEGORY: Record<Source, Category> = { v1: "trend", v2: "trend", v3: "volume", v4: "trend", v5: "structure", v6: "structure", v7: "trend" };
 
 function directionOf(d: { allowLong: number; allowShort: number }): TradeMode {
   if (d.allowLong >= 0.5 && d.allowShort >= 0.5) return "both";
@@ -55,7 +55,7 @@ function adapt(id: V3StrategyId): IndicatorDef {
     compute: (b, p, ctx) => computeV3(id, b.klines, p, ctx.startIndex),
     engine: () => ({ kind: "exposure", direction }),
     signals: (r) => new Int8Array(r.exposure.length),
-    exposure: (r) => ({ exposure: r.exposure, exitFill: r.exitFill }),
+    exposure: (r) => ({ exposure: r.exposure, exitFill: r.exitFill, exitWhy: exitWhyOf(r.exitFill, r.reason) }),
     reasons: (r) => r.reason,
     plot: (r, b) => {
       const series = (r as unknown as Record<string, unknown>)[overlayField] as (number | null)[] | undefined;

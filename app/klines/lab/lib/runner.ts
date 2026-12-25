@@ -10,8 +10,9 @@ import type { Interval, KlineData } from "@/lib/types/kline";
 import { normalizeHtf } from "@/lib/engine/htf";
 import { getIndicator, htfWarmupBars, normalizeParams } from "@/lib/engine/registry";
 import type { RunJob } from "@/lib/engine/runner";
-import { HTF_MINUTES, type BacktestConfig, type BacktestSummary, type HtfInterval, type Params } from "@/lib/engine/types";
+import { HTF_MINUTES, type BacktestConfig, type BacktestSummary, type ExtraSets, type HtfInterval, type Params } from "@/lib/engine/types";
 import { AbortedError, BacktestPool } from "@/lib/engine/worker/pool";
+import { loadBtcBars } from "../../lib/backtest-load";
 import { loadCsvFile, loadHtfBars } from "../../lib/batch";
 import { fetchKlinesRange, normalizeKlines } from "../../lib/kline-fetch";
 import { isKeepEnabled, loadRangeStored } from "../../lib/kline-store";
@@ -123,11 +124,12 @@ async function loadFilterBars(run: LabRun, ds: LabDatasetState, klines: KlineDat
     const warm = htfWarmupBars({ enabled: true, interval: tf, indicator: id, params: { [id]: run.params[id] ?? {} } });
     need.set(tf, Math.max(need.get(tf) ?? 0, warm));
   }
-  const sets: Partial<Record<HtfInterval, KlineData[]>> = {};
+  const sets: ExtraSets<KlineData[]> = {};
   for (const [tf, warm] of need) {
     const from = Math.max(EXCHANGE_START, Math.floor((klines[0].openTime - warm * HTF_MINUTES[tf] * 60_000) / DAY) * DAY);
     sets[tf] = await loadHtfBars(ds.symbol, tf, from, klines[klines.length - 1].openTime + tfMs);
   }
+  if (run.config.btcFilter) sets.btc = await loadBtcBars(klines[0].openTime, klines[klines.length - 1].openTime + tfMs);
   return sets;
 }
 
@@ -172,7 +174,7 @@ async function execute(first: LabRun, c: AbortController) {
         const jobs = jobsOf(run, ds, splitAt);
 
         at({ stage: "filter", loaded: klines.length });
-        const sets = ds.pairs.length ? await loadFilterBars(run, ds, klines, tfMs) : {};
+        const sets = await loadFilterBars(run, ds, klines, tfMs);
         if (c.signal.aborted) break;
 
         const want = Math.max(1, Math.min(maxWorkers, Math.floor(WORKER_BAR_BUDGET / klines.length)));

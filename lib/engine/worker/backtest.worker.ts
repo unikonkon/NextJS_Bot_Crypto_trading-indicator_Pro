@@ -2,12 +2,12 @@
 import { toBars } from "../math";
 import { ComputeCache } from "../registry";
 import { runJob } from "../runner";
-import type { Bars, HtfInterval } from "../types";
+import type { Bars, ExtraSets } from "../types";
 import type { WorkerRequest, WorkerResponse } from "./protocol";
 
 let datasetId = -1;
 let cache: ComputeCache | null = null;
-let htf: Partial<Record<HtfInterval, Bars>> = {};
+let htf: ExtraSets<Bars> = {};
 
 const post = (msg: WorkerResponse) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(msg);
 

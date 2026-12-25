@@ -1,4 +1,5 @@
 import { atr } from "./math";
+import { CALM_SWING_PCT } from "./types";
 import type {
   Bars,
   BacktestConfig,
@@ -8,6 +9,7 @@ import type {
   ExitReason,
   ExposureOutput,
   FillMode,
+  GateReport,
   HtfFilter,
   HtfReport,
   PartStats,
@@ -20,7 +22,11 @@ import type {
 
 interface OpenPosition {
   side: Side;
+  /** Share of the account in the trade = `raw` × `part` */
   size: number;
+  /** Size asked for by the strategy, before money management */
+  raw: number;
+  part: number;
   entryIdx: number;
   entryPrice: number;
   sl: number | null;
@@ -47,13 +53,32 @@ export interface RunOptions {
   regime?: ArrayLike<number> | null;
   /** Filter settings echoed into the result (required with `regime`) */
   htf?: HtfFilter | null;
+  /** BTC filter: state per bar like `regime`; an entry needs both on its side */
+  btc?: ArrayLike<number> | null;
+  /**
+   * What happens once the whole account is lost.
+   *   stop     — nothing can be opened any more; the result stays at −100 % (backtests)
+   *   continue — positions keep following the rules, because the live account did not start with this window;
+   *              only the reported return is −100 % (bot, alerts)
+   */
+  afterRuin?: "stop" | "continue";
 }
 
 const sideSign = (s: Side) => (s === "long" ? 1 : -1);
 
+/** Share of the account for a trade decided at bar `idx`: less money when a candle swings more than 1 % */
+export function calmPart(atrNow: number | null | undefined, price: number): number {
+  if (atrNow == null || !(atrNow > 0) || !(price > 0)) return 1;
+  return Math.min(1, CALM_SWING_PCT / ((atrNow / price) * 100));
+}
+
 /**
  * Shared position book: compounding equity, trade log and mark-to-market curve.
  * Trade pnl% is per unit of notional (net of 2 × cost); equity moves by size × pnl%.
+ *
+ * The account can be lost, not more than lost: a position whose loss reaches everything in the account is
+ * closed at that price ("liquidation") and nothing is opened after it. That happens to Shorts (the price
+ * doubles) and to positions larger than the account.
  */
 class Book {
   readonly trades: Trade[] = [];
@@ -61,28 +86,44 @@ class Book {
   equity = 1;
   pos: OpenPosition | null = null;
   barsInPos = 0;
+  /** Bar where the account was lost */
+  ruinedIdx: number | null = null;
 
-  constructor(private bars: Bars, private costPct: number, private reasons: (string | null)[] | null | undefined) {
+  constructor(private bars: Bars, private costPct: number, private opts: RunOptions) {
     this.curve = new Array<number>(bars.length).fill(0);
   }
 
-  private note(i: number): string | undefined {
-    return this.reasons?.[i] ?? undefined;
+  /** No more trades: the money is gone */
+  get stopped(): boolean {
+    return this.ruinedIdx !== null && this.opts.afterRuin !== "continue";
   }
 
-  open(side: Side, size: number, i: number, price: number, stopsFrom: number, levels?: { sl: number | null; tp: number | null; trailDist: number | null }) {
+  private note(i: number | null): string | undefined {
+    return i === null ? undefined : this.opts.reasons?.[i] || undefined;
+  }
+
+  private ruin(i: number) {
+    this.ruinedIdx ??= i;
+    this.equity = 0;
+  }
+
+  open(side: Side, raw: number, part: number, i: number, price: number, stopsFrom: number, levels?: { sl: number | null; tp: number | null; trailDist: number | null }) {
     this.pos = {
-      side, size, entryIdx: i, entryPrice: price,
+      side, size: raw * part, raw, part, entryIdx: i, entryPrice: price,
       sl: levels?.sl ?? null, tp: levels?.tp ?? null, trailDist: levels?.trailDist ?? null,
       extreme: price, stopsFrom,
     };
   }
 
-  close(i: number, price: number, reason: ExitReason) {
+  /** @param decided bar whose close the decision was made on (null: a price level was touched) */
+  close(i: number, price: number, reason: ExitReason, decided: number | null) {
     const p = this.pos;
     if (!p) return;
     const gross = (sideSign(p.side) * (price - p.entryPrice) / p.entryPrice) * 100;
-    const pnlPct = gross - 2 * this.costPct;
+    let pnlPct = gross - 2 * this.costPct;
+    const lost = (p.size * pnlPct) / 100 <= -1;
+    // The loss cannot be larger than the account
+    if (lost) pnlPct = -100 / p.size;
     this.trades.push({
       side: p.side,
       entryIdx: p.entryIdx,
@@ -93,20 +134,52 @@ class Book {
       exitPrice: price,
       pnlPct,
       bars: i - p.entryIdx,
-      exitReason: reason,
+      exitReason: lost && reason !== "end" ? "liquidation" : reason,
       size: p.size,
+      part: p.part,
       entryNote: this.note(p.entryIdx === 0 ? 0 : p.entryIdx - (p.stopsFrom === p.entryIdx ? 1 : 0)),
-      exitNote: this.note(i),
+      exitNote: lost ? undefined : this.note(decided),
     });
-    this.equity = Math.max(0, this.equity * (1 + (p.size * pnlPct) / 100));
     this.pos = null;
+    if (lost) this.ruin(i);
+    else this.equity = Math.max(0, this.equity * (1 + (p.size * pnlPct) / 100));
+  }
+
+  /** Price at which the open position has lost the whole account (null: it cannot) */
+  private ruinPrice(p: OpenPosition): number | null {
+    const move = 1 / p.size - (2 * this.costPct) / 100;
+    if (p.side === "short") return p.entryPrice * (1 + Math.max(0, move));
+    // Coins bought with the account's own money survive any wick — only a loan can take them away
+    return p.size > 1 ? p.entryPrice * (1 - Math.max(0, move)) : null;
+  }
+
+  /**
+   * Call for every bar before other intrabar exits. `stop` = nearest protective price of the position on this
+   * bar: when it is nearer than the ruin price it is reached first. Returns true when the position is gone.
+   */
+  checkRuin(i: number, stop: number | null): boolean {
+    const p = this.pos;
+    if (!p || i < p.stopsFrom || this.ruinedIdx !== null) return false;
+    const at = this.ruinPrice(p);
+    if (at === null) return false;
+    const short = p.side === "short";
+    if (short ? this.bars.high[i] < at : this.bars.low[i] > at) return false;
+    if (stop !== null && (short ? stop < at : stop > at)) return false;
+    if (this.opts.afterRuin === "continue") {
+      this.ruin(i);
+      return false;
+    }
+    this.close(i, short ? Math.max(this.bars.open[i], at) : Math.min(this.bars.open[i], at), "liquidation", null);
+    // Rounding of the price above may leave a crumb
+    this.ruin(i);
+    return true;
   }
 
   mark(i: number) {
     const p = this.pos;
     if (p) {
       const unreal = (sideSign(p.side) * (this.bars.close[i] - p.entryPrice)) / p.entryPrice;
-      this.curve[i] = (this.equity * (1 + p.size * unreal) - 1) * 100;
+      this.curve[i] = (Math.max(0, this.equity * (1 + p.size * unreal)) - 1) * 100;
       this.barsInPos++;
     } else {
       this.curve[i] = (this.equity - 1) * 100;
@@ -118,7 +191,7 @@ class Book {
     const n = this.bars.length;
     const openSide = this.pos?.side ?? null;
     if (this.pos && n > 0) {
-      this.close(n - 1, this.bars.close[n - 1], "end");
+      this.close(n - 1, this.bars.close[n - 1], "end", null);
       this.curve[n - 1] = (this.equity - 1) * 100;
     }
     return openSide;
@@ -131,6 +204,7 @@ class Book {
  *   mode "long"  : +1 opens Long,  −1 closes Long
  *   mode "short" : −1 opens Short, +1 closes Short
  *   mode "both"  : +1 closes Short & opens Long, −1 closes Long & opens Short
+ *   ±2 closes only (+2 a Short, −2 a Long) and never opens
  *
  * fill "close"    : act at the close of the signal bar (stops checked from the next bar)
  * fill "nextOpen" : act at the open of the following bar (stops checked from that bar)
@@ -144,10 +218,11 @@ export function runBacktest(bars: Bars, signals: ArrayLike<number>, cfg: Backtes
   const costPct = Math.max(0, cfg.feesPct) + Math.max(0, cfg.slippagePct);
   const allowLong = cfg.mode !== "short";
   const allowShort = cfg.mode !== "long";
-  const book = new Book(bars, costPct, opts.reasons);
+  const book = new Book(bars, costPct, opts);
 
   const rules = [cfg.stopLoss, cfg.takeProfit, cfg.trailing];
-  const atrArr = rules.some((r) => r.kind === "atr") ? atr(bars.klines, 14) : null;
+  const calm = cfg.sizing === "calm";
+  const atrArr = calm || rules.some((r) => r.kind === "atr") ? atr(bars.klines, 14) : null;
   const distance = (rule: StopRule, price: number, idx: number): number | null => {
     if (rule.kind === "none" || !(rule.value > 0)) return null;
     if (rule.kind === "pct") return (price * rule.value) / 100;
@@ -168,7 +243,7 @@ export function runBacktest(bars: Bars, signals: ArrayLike<number>, cfg: Backtes
     const sign = sideSign(side);
     const slD = distance(cfg.stopLoss, price, atrIdx);
     const tpD = distance(cfg.takeProfit, price, atrIdx);
-    book.open(side, 1, i, price, fill === "close" ? i + 1 : i, {
+    book.open(side, 1, calm && atrIdx >= 0 ? calmPart(atrArr?.[atrIdx], price) : 1, i, price, fill === "close" ? i + 1 : i, {
       sl: slD === null ? null : price - sign * slD,
       tp: tpD === null ? null : price + sign * tpD,
       trailDist: cfg.trailing.kind === "atr" ? distance(cfg.trailing, price, atrIdx) : null,
@@ -176,18 +251,20 @@ export function runBacktest(bars: Bars, signals: ArrayLike<number>, cfg: Backtes
   };
 
   const regime = opts.regime ?? null;
-  let blocked = 0;
+  const btc = opts.btc ?? null;
+  let blocked = 0, btcBlocked = 0;
   /** sigIdx = bar the signal was decided on (i for close fill, i − 1 for next-open fill) */
   const act = (sig: number, i: number, price: number, sigIdx: number) => {
     const p = book.pos;
     // Exits are never filtered: a Sell still closes a Long while the higher timeframe is bullish
-    if (p && cfg.exitOnOpposite && ((p.side === "long" && sig === -1) || (p.side === "short" && sig === 1))) {
-      book.close(i, price, "signal");
+    if (p && cfg.exitOnOpposite && ((p.side === "long" && sig < 0) || (p.side === "short" && sig > 0))) {
+      book.close(i, price, "signal", sigIdx);
     }
-    if (!book.pos) {
+    if (!book.pos && !book.stopped) {
       const wanted = (sig === 1 && allowLong) || (sig === -1 && allowShort);
       if (!wanted) return;
       if (regime && regime[sigIdx] !== sig) { blocked++; return; }
+      if (btc && btc[sigIdx] !== sig) { btcBlocked++; return; }
       enter(sig === 1 ? "long" : "short", i, price);
     }
   };
@@ -197,30 +274,30 @@ export function runBacktest(bars: Bars, signals: ArrayLike<number>, cfg: Backtes
     // 1) Orders decided at the previous close
     if (fill === "nextOpen" && pending !== 0) { act(pending, i, open[i], i - 1); pending = 0; }
 
-    // 2) Intrabar stop / take-profit / trailing
+    // 2) Intrabar: account lost / stop / take-profit / trailing
     const p = book.pos;
     if (p && i >= p.stopsFrom) {
+      const long = p.side === "long";
       const tl = trailLevel(p);
-      if (p.side === "long") {
-        let stop = p.sl;
-        let reason: ExitReason = "stopLoss";
-        if (tl !== null && (stop === null || tl > stop)) { stop = tl; reason = "trailing"; }
-        if (stop !== null && low[i] <= stop) book.close(i, Math.min(open[i], stop), reason);
-        else if (p.tp !== null && high[i] >= p.tp) book.close(i, Math.max(open[i], p.tp), "takeProfit");
-        else p.extreme = Math.max(p.extreme, high[i]);
-      } else {
-        let stop = p.sl;
-        let reason: ExitReason = "stopLoss";
-        if (tl !== null && (stop === null || tl < stop)) { stop = tl; reason = "trailing"; }
-        if (stop !== null && high[i] >= stop) book.close(i, Math.max(open[i], stop), reason);
-        else if (p.tp !== null && low[i] <= p.tp) book.close(i, Math.min(open[i], p.tp), "takeProfit");
-        else p.extreme = Math.min(p.extreme, low[i]);
+      let stop = p.sl;
+      let reason: ExitReason = "stopLoss";
+      if (tl !== null && (stop === null || (long ? tl > stop : tl < stop))) { stop = tl; reason = "trailing"; }
+      if (!book.checkRuin(i, stop)) {
+        if (long) {
+          if (stop !== null && low[i] <= stop) book.close(i, Math.min(open[i], stop), reason, null);
+          else if (p.tp !== null && high[i] >= p.tp) book.close(i, Math.max(open[i], p.tp), "takeProfit", null);
+          else p.extreme = Math.max(p.extreme, high[i]);
+        } else {
+          if (stop !== null && high[i] >= stop) book.close(i, Math.max(open[i], stop), reason, null);
+          else if (p.tp !== null && low[i] <= p.tp) book.close(i, Math.min(open[i], p.tp), "takeProfit", null);
+          else p.extreme = Math.min(p.extreme, low[i]);
+        }
       }
     }
 
     // 3) Signal at the close
     const sig = signals[i];
-    if (sig === 1 || sig === -1) {
+    if (sig) {
       if (fill === "close") act(sig, i, close[i], i);
       else pending = sig;
     }
@@ -229,7 +306,7 @@ export function runBacktest(bars: Bars, signals: ArrayLike<number>, cfg: Backtes
   }
 
   const openSide = book.finish();
-  const sigArr = Array.from(signals as ArrayLike<number>);
+  const sigArr = entrySignals(signals);
   for (let i = 0; i < start && i < sigArr.length; i++) sigArr[i] = 0;
   const stats = computeStats(bars, book, start, sigArr, openSide);
   return {
@@ -244,6 +321,7 @@ export function runBacktest(bars: Bars, signals: ArrayLike<number>, cfg: Backtes
     startIndex: start,
     warmupBars: opts.warmupBars ?? start,
     htf: htfReport(opts, start, n, blocked),
+    btc: btc ? gateReport(btc, start, n, btcBlocked) : null,
   };
 }
 
@@ -259,40 +337,46 @@ export function runExposure(bars: Bars, out: ExposureOutput, cfg: BacktestConfig
   const n = bars.length;
   const start = Math.max(0, Math.min(opts.startIndex ?? 0, Math.max(0, n - 1)));
   const costPct = Math.max(0, cfg.feesPct) + Math.max(0, cfg.slippagePct);
-  const book = new Book(bars, costPct, opts.reasons);
+  const book = new Book(bars, costPct, opts);
   const { exposure, exitFill } = out;
   const target = (i: number) => (i >= start && i < n ? (Number.isFinite(exposure[i]) ? exposure[i] : 0) : 0);
 
   const regime = opts.regime ?? null;
-  let blocked = 0;
+  const btc = opts.btc ?? null;
+  let blocked = 0, btcBlocked = 0;
+  const atrArr = cfg.sizing === "calm" ? atr(bars.klines, 14) : null;
   const closeFill = opts.fill === "close";
   /** Move to the target decided at the close of bar d, filling at `price` on bar i */
   const execute = (d: number, i: number, price: number) => {
     let tgt = target(d);
     const p = book.pos;
-    if (regime && tgt !== 0) {
-      // Higher-timeframe filter: a position already held on this side may stay (but not grow);
-      // a new one opens only when the strategy itself enters, on the higher timeframe's side.
+    if ((regime || btc) && tgt !== 0) {
+      // Filters: a position already held on this side may stay (but not grow);
+      // a new one opens only when the strategy itself enters, on the filters' side.
       const s = Math.sign(tgt);
-      const ok = regime[d] === s;
+      const own = !regime || regime[d] === s;
+      const ok = own && (!btc || btc[d] === s);
       if (p && sideSign(p.side) === s) {
-        if (!ok) tgt = s * Math.min(Math.abs(tgt), p.size);
+        if (!ok) tgt = s * Math.min(Math.abs(tgt), p.raw);
       } else if (!ok || target(d - 1) === tgt) {
-        if (!ok && target(d - 1) !== tgt) blocked++;
+        if (!ok && target(d - 1) !== tgt) { if (own) btcBlocked++; else blocked++; }
         tgt = 0;
       }
     }
-    const cur = p ? sideSign(p.side) * p.size : 0;
+    const cur = p ? sideSign(p.side) * p.raw : 0;
     if (tgt === cur) return;
-    if (p && (tgt === 0 || Math.sign(tgt) !== sideSign(p.side))) book.close(i, price, "signal");
+    if (p && (tgt === 0 || Math.sign(tgt) !== sideSign(p.side))) book.close(i, price, "signal", d);
     if (tgt !== 0 && !book.pos) {
+      if (book.stopped) return;
       // stopsFrom only positions the entry note: the decision bar is i (close fill) or i − 1 (next open)
-      book.open(tgt > 0 ? "long" : "short", Math.abs(tgt), i, price, closeFill ? i + 1 : i);
+      book.open(tgt > 0 ? "long" : "short", Math.abs(tgt), atrArr && d >= 0 ? calmPart(atrArr[d], price) : 1, i, price, closeFill ? i + 1 : i);
     } else if (tgt !== 0 && book.pos) {
       // Same side, different size: resize and pay cost on the change
-      const delta = Math.abs(Math.abs(tgt) - book.pos.size);
+      const q = book.pos;
+      const delta = Math.abs(Math.abs(tgt) - q.raw) * q.part;
       book.equity = Math.max(0, book.equity * (1 - (delta * costPct) / 100));
-      book.pos.size = Math.abs(tgt);
+      q.raw = Math.abs(tgt);
+      q.size = q.raw * q.part;
     }
   };
 
@@ -303,9 +387,11 @@ export function runExposure(bars: Bars, out: ExposureOutput, cfg: BacktestConfig
     // 2) Exit inside the bar (stop / target touched)
     const ef = exitFill?.[i];
     const q = book.pos;
-    if (q && ef != null && Number.isFinite(ef)) {
-      const won = sideSign(q.side) * (ef - q.entryPrice) >= 0;
-      book.close(i, ef, won ? "takeProfit" : "stopLoss");
+    const exits = !!q && ef != null && Number.isFinite(ef);
+    const won = exits && sideSign(q.side) * (ef - q.entryPrice) >= 0;
+    // Stop before target when a bar touches both, so only a losing exit can come before the ruin price
+    if (!book.checkRuin(i, exits && !won ? ef : null) && exits) {
+      book.close(i, ef, out.exitWhy?.[i] ?? (won ? "takeProfit" : "stopLoss"), i);
     }
 
     // 3) close mode: the strategy acts at this bar's close (after any intrabar exit)
@@ -335,19 +421,45 @@ export function runExposure(bars: Bars, out: ExposureOutput, cfg: BacktestConfig
     startIndex: start,
     warmupBars: opts.warmupBars ?? start,
     htf: htfReport(opts, start, n, blocked),
+    btc: btc ? gateReport(btc, start, n, btcBlocked) : null,
   };
 }
 
 function htfReport(opts: RunOptions, start: number, n: number, blocked: number): HtfReport | null {
   const r = opts.regime, f = opts.htf;
   if (!r || !f) return null;
+  return { interval: f.interval, indicator: f.indicator, ...gateReport(r, start, n, blocked) };
+}
+
+function gateReport(state: ArrayLike<number>, start: number, n: number, blocked: number): GateReport {
   let bullBars = 0, bearBars = 0, unknownBars = 0;
   for (let i = start; i < n; i++) {
-    if (r[i] === 1) bullBars++;
-    else if (r[i] === -1) bearBars++;
+    if (state[i] === 1) bullBars++;
+    else if (state[i] === -1) bearBars++;
     else unknownBars++;
   }
-  return { interval: f.interval, indicator: f.indicator, blocked, bullBars, bearBars, unknownBars };
+  return { blocked, bullBars, bearBars, unknownBars };
+}
+
+/**
+ * Signals to show: rules with exit-only codes (±2) state their side on every bar while a condition holds,
+ * so only the first bar of each side is a signal.
+ */
+function entrySignals(signals: ArrayLike<number>): number[] {
+  const out = Array.from(signals);
+  if (!out.some((s) => s === 2 || s === -2)) return out;
+  let side = 0;
+  for (let i = 0; i < out.length; i++) {
+    const s = out[i];
+    const entry = s === 1 || s === -1;
+    if (entry && s === side) out[i] = 0;
+    else if (entry) side = s;
+    else {
+      if (s && Math.sign(s) !== side) side = 0;
+      out[i] = 0;
+    }
+  }
+  return out;
 }
 
 function sideStats(trades: Trade[]): SideStats {
@@ -413,6 +525,7 @@ function computeStats(bars: Bars, book: Book, start: number, signals: number[], 
     short: sideStats(trades.filter((t) => t.side === "short")),
     openSide,
     lastSignal,
+    ruinedAt: book.ruinedIdx === null ? null : bars.time[book.ruinedIdx],
   };
 }
 
@@ -451,6 +564,22 @@ export function splitStats(bars: Bars, r: BacktestResult, splitAt: number): Back
     };
   };
   return { a: part(start, split, 1), b: part(split, n, eq(split - 1)) };
+}
+
+/** The account was lost: nothing after that point counts */
+export const isRuined = (r: { totalReturnPct: number }) => r.totalReturnPct <= -99.995;
+
+/**
+ * Results stored before the engine stopped at zero could show a gain after the money was gone (a fall of 100% or
+ * more on the way). Read as what they were: everything lost.
+ */
+export function fixOldRuin<T extends { totalReturnPct: number; maxDrawdownPct: number; spark?: number[] }>(s: T): T {
+  if (!(s.maxDrawdownPct >= 100) || isRuined(s)) return s;
+  const at = s.spark?.findIndex((v) => v <= -100) ?? -1;
+  return {
+    ...s, totalReturnPct: -100, maxDrawdownPct: 100,
+    ...(at >= 0 ? { spark: s.spark!.map((v, i) => (i >= at ? -100 : v)) } : {}),
+  };
 }
 
 export function toSummary(r: BacktestResult, points = 48): BacktestSummary {

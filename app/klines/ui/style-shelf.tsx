@@ -1,0 +1,74 @@
+"use client";
+
+import { CaretRight, Check } from "@phosphor-icons/react";
+import { Sheet } from "@/components/ui/sheet";
+import { cn } from "@/lib/utils";
+import { STYLE_GROUPS, STYLES } from "../lib/styles";
+import type { Preview } from "../lib/use-previews";
+import { EquitySpark, PreviewNumbers } from "./try-parts";
+import { StyleIcon } from "./style-icon";
+
+/** The styles as picture cards, each with its result on the open chart under the current settings */
+export function StyleShelf({ open, onClose, current, currentPreview, previews, where, onPick, onAll, allCount }: {
+  open: boolean;
+  onClose: () => void;
+  current: string;
+  currentPreview: Preview | null;
+  /** Result per style id (missing = being tested) */
+  previews: Record<string, Preview | undefined>;
+  /** "BTCUSDT · 4h · 2 ปี" */
+  where: string;
+  onPick: (id: string) => void;
+  /** The full list of indicators */
+  onAll: () => void;
+  allCount: number;
+}) {
+  return (
+    <Sheet open={open} onClose={onClose} title="เลือกสไตล์การเทรด" description={`ผลของแต่ละสไตล์บน ${where} ด้วยค่าที่ตั้งอยู่ตอนนี้`}
+      footer={(
+        <button type="button" onClick={onAll} className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border text-sm font-medium hover:bg-muted/50">
+          ดู indicator ทั้งหมด {allCount} ตัว <CaretRight size={14} />
+        </button>
+      )}>
+      <div className="space-y-5 px-4 py-4">
+        {STYLE_GROUPS.map((g) => (
+          <section key={g.id} aria-label={g.label}>
+            <h3 className="mb-2 text-sm font-semibold">{g.label} <span className="ml-1 text-xs font-normal text-muted-foreground">{g.hint}</span></h3>
+            <ul className="space-y-2">
+              {STYLES.filter((s) => s.group === g.id).map((s) => {
+                const active = s.id === current;
+                const p = active ? currentPreview ?? undefined : previews[s.id];
+                return (
+                  <li key={s.id}>
+                    <button type="button" onClick={() => onPick(s.id)} aria-pressed={active}
+                      className={cn("w-full rounded-xl border bg-card p-3 text-left transition-colors hover:border-primary", active && "border-primary ring-1 ring-primary")}>
+                      <span className="flex items-start gap-3">
+                        <StyleIcon style={s} className="h-9 w-16" />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex items-start gap-1 text-sm font-semibold leading-snug">{s.name}{active && <Check size={14} weight="bold" className="mt-0.5 shrink-0 text-primary" />}</span>
+                          <span className="block text-[11px] text-muted-foreground">{s.tag}</span>
+                        </span>
+                        <PreviewNumbers p={p} className="shrink-0 text-right" detail />
+                      </span>
+                      <span className="mt-2 flex items-end gap-3">
+                        <span className="min-w-0 flex-1 space-y-0.5 text-xs leading-snug text-muted-foreground">
+                          <span className="block"><b className="font-semibold text-foreground">เข้า</b> {s.enter}</span>
+                          <span className="block"><b className="font-semibold text-foreground">ออก</b> {s.leave}</span>
+                        </span>
+                        <EquitySpark values={p?.spark} />
+                      </span>
+                      <span className="mt-1.5 block text-xs leading-snug text-muted-foreground">
+                        เหมาะกับ {s.good} · ระวัง {s.bad}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ))}
+        <p className="text-xs leading-relaxed text-muted-foreground">ตัวเลขคือผลย้อนหลังหลังหักค่าธรรมเนียม ไม่ได้บอกว่าต่อไปจะได้เท่านี้ สไตล์ที่ดีบนเหรียญเดียวอาจไม่ดีบนเหรียญอื่น</p>
+      </div>
+    </Sheet>
+  );
+}

@@ -56,6 +56,8 @@ export function useKlineData() {
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [source, setSource] = useState<DataSource | null>(null);
+  /** The market of the bars on screen (null = a file, or nothing yet) */
+  const [market, setMarket] = useState<Market>(null);
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [csvFiles, setCsvFiles] = useState<CsvFileInfo[]>([]);
   /** How the bars on screen were obtained when the local database was used (null = plain download / file) */
@@ -108,6 +110,7 @@ export function useKlineData() {
     const show = (rows: KlineData[], at: number) => {
       setKlines(rows);
       setSource(src);
+      setMarket(market);
       shownRef.current = { src, market, rows, at };
       if (!shown) setDataId((n) => n + 1);
       shown = true;
@@ -278,5 +281,5 @@ export function useKlineData() {
     URL.revokeObjectURL(url);
   }, [klines]);
 
-  return { klines, loading, progress, error, setError, source, loadedAt, csvFiles, storeUse, dataId, updating, stale, loadLatest, loadRange, loadCsv, cancel, downloadCsv };
+  return { klines, loading, progress, error, setError, source, market, loadedAt, csvFiles, storeUse, dataId, updating, stale, loadLatest, loadRange, loadCsv, cancel, downloadCsv };
 }

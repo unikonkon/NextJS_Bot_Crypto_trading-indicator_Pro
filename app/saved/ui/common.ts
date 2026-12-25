@@ -43,7 +43,8 @@ export const coinOf = (item: Pick<SavedStrategy, "symbol" | "market">) =>
 /** "CCI Reversal 3D" — the trend filter the result ran with (null = none) */
 export function filterOf(item: SavedStrategy): string | null {
   const h = item.result.htf;
-  return h ? `${getIndicator(h.indicator)?.name ?? h.indicator} ${HTF_LABELS[h.interval]}` : null;
+  const parts = [...(h ? [`${getIndicator(h.indicator)?.name ?? h.indicator} ${HTF_LABELS[h.interval]}`] : []), ...(item.config.btcFilter ? ["BTC"] : [])];
+  return parts.length ? parts.join(" + ") : null;
 }
 
 /** Settings that differ from the indicator's defaults, e.g. "RSI Period 21 · Oversold 25" ("" = all default) */

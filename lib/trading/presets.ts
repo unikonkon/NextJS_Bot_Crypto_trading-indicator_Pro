@@ -4,6 +4,7 @@
  * the user tested, plus the backtest result at the time it was sent.
  */
 import type { Interval } from "@/lib/types/kline";
+import { fixOldRuin } from "@/lib/engine/backtest";
 import type { BacktestConfig, BacktestResult, Params } from "@/lib/engine/types";
 
 export const PRESETS_KEY = "trading.presets";
@@ -47,7 +48,10 @@ export function loadPresets(): BotPreset[] {
   try {
     const raw = window.localStorage.getItem(PRESETS_KEY);
     const list = raw ? (JSON.parse(raw) as BotPreset[]) : [];
-    return Array.isArray(list) ? list.filter((p) => p && typeof p.id === "string" && typeof p.indicatorId === "string") : [];
+    return Array.isArray(list)
+      ? list.filter((p) => p && typeof p.id === "string" && typeof p.indicatorId === "string")
+          .map((p) => (p.backtest ? { ...p, backtest: fixOldRuin(p.backtest) } : p))
+      : [];
   } catch {
     return [];
   }

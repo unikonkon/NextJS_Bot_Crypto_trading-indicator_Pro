@@ -48,7 +48,7 @@ export interface ParamDef {
 }
 
 /** Where an indicator comes from — shown as a badge and usable as a filter */
-export type Source = "v1" | "v2" | "v3" | "v4" | "v5" | "v6";
+export type Source = "v1" | "v2" | "v3" | "v4" | "v5" | "v6" | "v7";
 
 export const SOURCE_LABELS: Record<Source, string> = {
   v1: "V1 · ชุดเดิม",
@@ -57,6 +57,7 @@ export const SOURCE_LABELS: Record<Source, string> = {
   v4: "V4 · YouTube",
   v5: "V5 · SMC LuxAlgo",
   v6: "V6 · Pine Pennant",
+  v7: "V7 · ตามเทรนด์ (ใหม่)",
 };
 
 /** How positions are filled: at the close of the signal bar, or at the next bar's open */
@@ -76,6 +77,8 @@ export interface ComputeContext {
  */
 export interface ExposureOutput {
   exposure: number[];
+  /** What closed the position at `exitFill` (default: stop when it lost, target when it won) */
+  exitWhy?: (ExitReason | null)[];
   /** Price at which a position was closed *inside* the bar (SL/TP touched) — null otherwise */
   exitFill?: (number | null)[];
 }
@@ -92,6 +95,7 @@ export type Params = Record<string, number>;
  *   +1 = bullish (open Long / close Short)
  *   -1 = bearish (open Short / close Long)
  *    0 = nothing
+ *   ±2 = exit only, for rules whose exit is not the opposite entry: +2 closes a Short, −2 closes a Long
  */
 export type SignalArray = Int8Array;
 
@@ -173,6 +177,9 @@ export interface IndicatorDef<R = unknown> {
   longRule?: string;
   /** Thai: what triggers a bearish (-1) signal */
   shortRule?: string;
+  /** Thai: what closes a Long / a Short when that is not simply the opposite signal */
+  longExitRule?: string;
+  shortExitRule?: string;
   /** Thai: free-form description (used when long/short rules don't apply, e.g. exposure strategies) */
   description?: string;
   params: ParamDef[];
@@ -249,6 +256,18 @@ export interface HtfFilter {
   slow?: number;
 }
 
+/**
+ * How much of the account goes into one trade.
+ *   full — all of it (the default)
+ *   calm — less when the candles swing more: 1 % ÷ (ATR(14) of the decision bar as % of the price), never more
+ *          than all of it. A coin that moves 2 % per candle gets half the money.
+ */
+export type Sizing = "full" | "calm";
+export const CALM_SWING_PCT = 1;
+
+/** BTC as the market's traffic light: its daily close against its own moving average */
+export const BTC_FILTER = { symbol: "BTCUSDT", interval: "1d", length: 200 } as const;
+
 export interface BacktestConfig {
   mode: TradeMode;
   /** "auto" = use the indicator's defaultFill */
@@ -264,6 +283,10 @@ export interface BacktestConfig {
   exitOnOpposite: boolean;
   /** Higher-timeframe trend filter (applies only when the chart timeframe is lower) */
   htf: HtfFilter;
+  /** Money per trade — missing (older saved settings, forex) = full */
+  sizing?: Sizing;
+  /** Crypto only: Long entries while BTC is above its 200-day average, Short entries while it is below — missing = off */
+  btcFilter?: boolean;
 }
 
 export const DEFAULT_CONFIG: BacktestConfig = {
@@ -279,7 +302,7 @@ export const DEFAULT_CONFIG: BacktestConfig = {
 };
 
 export type Side = "long" | "short";
-export type ExitReason = "signal" | "stopLoss" | "takeProfit" | "trailing" | "end";
+export type ExitReason = "signal" | "stopLoss" | "takeProfit" | "trailing" | "liquidation" | "end";
 
 export interface Trade {
   side: Side;
@@ -295,7 +318,9 @@ export interface Trade {
   exitReason: ExitReason;
   /** Fraction of equity in the trade (1 = 100%) */
   size: number;
-  /** The strategy's own explanation at entry / exit (v2–v5) */
+  /** Part of that chosen by money management (1 = nothing was held back) — see `Sizing` */
+  part: number;
+  /** Why it was opened / closed: the strategy's own words at the bar it decided on, else its rule */
   entryNote?: string;
   exitNote?: string;
 }
@@ -334,6 +359,8 @@ export interface BacktestStats {
   openSide: Side | null;
   /** Most recent non-zero signal: +1 / -1, and how many bars ago */
   lastSignal: { dir: 1 | -1; barsAgo: number } | null;
+  /** Open time of the bar where the whole account was lost (a Short whose price doubled, …) — null when it never was */
+  ruinedAt: number | null;
 }
 
 export interface RunInfo {
@@ -346,6 +373,21 @@ export interface RunInfo {
   warmupBars: number;
   /** Higher-timeframe filter that was applied to this run (null = none) */
   htf: HtfReport | null;
+  /** BTC filter that was applied to this run (null = none) */
+  btc: GateReport | null;
+}
+
+/** Candles a run may need besides the chart's own: the trend filter's timeframe, and BTC daily for the BTC filter */
+export type ExtraSet = HtfInterval | "btc";
+export type ExtraSets<T> = Partial<Record<ExtraSet, T>>;
+
+/** What a filter did in a run */
+export interface GateReport {
+  /** Entries skipped because of it */
+  blocked: number;
+  bullBars: number;
+  bearBars: number;
+  unknownBars: number;
 }
 
 export interface HtfReport {

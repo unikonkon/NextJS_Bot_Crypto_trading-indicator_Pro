@@ -17,7 +17,7 @@ import {
   type PennantResult,
 } from "@/lib/indicators-pennant";
 import { defineIndicator, type IndicatorDef, type MarkerPlot, type ParamDef, type SegmentPlot } from "../types";
-import { levelLines, mergePlots } from "./legacy-plot";
+import { exitWhyOf, levelLines, mergePlots } from "./legacy-plot";
 
 const UP = "#089981";
 const DOWN = "#F23645";
@@ -66,7 +66,7 @@ function make(side: 1 | -1): IndicatorDef {
     compute: (b, p, ctx) => pennantStrategy(b, side, p, ctx.startIndex),
     engine: () => ({ kind: "exposure", direction: long ? "long" : "short", fill: "close" }),
     signals: (r) => new Int8Array(r.exposure.length),
-    exposure: (r) => ({ exposure: r.exposure, exitFill: r.exitFill }),
+    exposure: (r) => ({ exposure: r.exposure, exitFill: r.exitFill, exitWhy: exitWhyOf(r.exitFill, r.reason) }),
     reasons: (r) => r.reason,
     plot: (r, b, p) => {
       const col = long ? UP : DOWN;

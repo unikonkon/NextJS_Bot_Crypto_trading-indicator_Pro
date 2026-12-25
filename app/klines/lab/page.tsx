@@ -20,14 +20,16 @@ import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { HTF_CHOICES, htfBest } from "@/lib/engine/htf";
+import { extrasText } from "@/lib/engine/labels";
 import { categoriesInUse, getIndicator, listIndicators, normalizeParams, sourcesInUse } from "@/lib/engine/registry";
 import {
-  CATEGORY_LABELS, DEFAULT_CONFIG, HTF_INTERVALS, HTF_LABELS, HTF_MINUTES, SOURCE_LABELS,
+  CATEGORY_LABELS, HTF_INTERVALS, HTF_LABELS, HTF_MINUTES, SOURCE_LABELS,
   type BacktestConfig, type Category, type HtfInterval, type Params, type Source, type StopRule,
 } from "@/lib/engine/types";
 import { listSaved, onSavedChange, requestOpenSetup, setupKey } from "@/lib/saved/strategies";
 import { INTERVAL_MINUTES, type Interval } from "@/lib/types/kline";
 import { setupId } from "../lib/backtest-load";
+import { CRYPTO_CONFIG, CRYPTO_INTERVAL, CRYPTO_STRATEGY, prepareDefaults } from "../lib/defaults";
 import { fmtDate, fmtDays, fmtPct } from "../lib/format";
 import { KEEP_BARS_KEY, listStoredBars, MAX_STORED_BARS, type StoredBarsMeta } from "../lib/kline-store";
 import { SYMBOL_CATEGORIES } from "../lib/symbols";
@@ -58,7 +60,7 @@ const noSubscribe = () => () => {};
 const MODE_LABEL = { long: "Long อย่างเดียว", short: "Short อย่างเดียว", both: "Long + Short" } as const;
 const stopText = (label: string, r: StopRule) => `${label} ${r.kind === "none" ? "ปิด" : r.kind === "pct" ? `${r.value}%` : `${r.value}×ATR`}`;
 const settingsText = (c: BacktestConfig) =>
-  `${MODE_LABEL[c.mode]} · ${stopText("SL", c.stopLoss)} · ${stopText("TP", c.takeProfit)}${c.trailing.kind !== "none" ? ` · ${stopText("Trailing", c.trailing)}` : ""} · ค่าธรรมเนียม ${c.feesPct}%`;
+  `${MODE_LABEL[c.mode]} · ${stopText("SL", c.stopLoss)} · ${stopText("TP", c.takeProfit)}${c.trailing.kind !== "none" ? ` · ${stopText("Trailing", c.trailing)}` : ""}${extrasText(c).map((x) => ` · ${x}`).join("")} · ค่าธรรมเนียม ${c.feesPct}%`;
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -81,7 +83,7 @@ async function startStoredPlan(): Promise<string> {
   return startLabRun(plan, {
     favorites: readJson<string[]>("klines.favorites", []),
     params: { ...readJson<Record<string, Params>>("klines.params", {}), ...(plan.override?.params ?? {}) },
-    config: plan.override?.config ?? { ...DEFAULT_CONFIG, ...readJson<Partial<BacktestConfig>>("klines.config", {}) },
+    config: plan.override?.config ?? { ...CRYPTO_CONFIG, ...readJson<Partial<BacktestConfig>>("klines.config", {}) },
     csvFiles,
   });
 }
@@ -123,14 +125,16 @@ function runTitle(r: LabRun): string {
 export default function LabPage() {
   const router = useRouter();
   const mounted = useSyncExternalStore(noSubscribe, () => true, () => false);
+  // Before the settings below are read (effects run in this order)
+  useEffect(prepareDefaults, []);
   const [plan, setPlan] = useLocalState<LabPlan>(PLAN_KEY, DEFAULT_PLAN);
   // Settings of the chart page — the lab tests every indicator with what is set there
   const [paramsById] = useLocalState<Record<string, Params>>("klines.params", {});
-  const [chartConfig] = useLocalState<BacktestConfig>("klines.config", DEFAULT_CONFIG);
+  const [chartConfig] = useLocalState<BacktestConfig>("klines.config", CRYPTO_CONFIG);
   const [favorites, setFavorites] = useLocalState<string[]>("klines.favorites", []);
   const [chartSymbol] = useLocalState("klines.symbol", "BTCUSDT");
-  const [chartStrategy] = useLocalState("klines.strategy", "supertrend");
-  const [chartInterval] = useLocalState<Interval>("klines.interval", "1h");
+  const [chartStrategy] = useLocalState("klines.strategy", CRYPTO_STRATEGY);
+  const [chartInterval] = useLocalState<Interval>("klines.interval", CRYPTO_INTERVAL);
   const [keepOn] = useLocalState(KEEP_BARS_KEY, true);
   const lab = useSyncExternalStore(subscribeLab, getLabState, getLabServerState);
 

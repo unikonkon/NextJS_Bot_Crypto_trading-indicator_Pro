@@ -23,6 +23,7 @@ export function SourceBadge({ source, className }: { source: Source; className?:
     v4: "border-warn/40 text-warn",
     v5: "border-up/40 text-up",
     v6: "border-pink-500/40 text-pink-500",
+    v7: "border-primary/50 text-primary",
   };
   return <span className={cn("shrink-0 border px-1 text-[9px] font-semibold uppercase", tone[source], className)}>{source}</span>;
 }

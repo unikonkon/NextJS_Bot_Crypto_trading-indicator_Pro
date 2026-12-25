@@ -8,6 +8,7 @@
  */
 import { atr, toBars } from "@/lib/engine/math";
 import { runBacktest, runExposure } from "@/lib/engine/backtest";
+import { BTC_WARM_DAYS, btcGate } from "@/lib/engine/btc";
 import { htfTrend, normalizeHtf } from "@/lib/engine/htf";
 import {
   engineOf, getIndicator, htfApplies, htfIndicator, htfIndicatorWarmup, normalizeParams, planRun, warmupOf,
@@ -59,6 +60,10 @@ export interface LiveEval {
   /** Higher-timeframe filter state at the last closed candle: +1 long only, −1 short only, 0 unknown, null off */
   htfState: number | null;
   htfLabel: string | null;
+  /** BTC filter at the last closed candle: +1 long only, −1 short only, 0 unknown, null off */
+  btcState: number | null;
+  /** Part of the money per trade to use for the held position (1 = all of it; less when the candles swing) */
+  sizePart: number;
   /** Backtest of the evaluated window, to show next to live results */
   windowReturnPct: number;
   windowTrades: number;
@@ -95,6 +100,9 @@ export function presetBlocker(p: BotPreset, market: Market): string | null {
   return null;
 }
 
+/** BTC daily candles the BTC filter needs for `bars` candles of `tfMs` */
+export const btcBarsNeeded = (bars: number, tfMs: number) => Math.ceil((bars * tfMs) / 86_400_000) + BTC_WARM_DAYS + 3;
+
 /** Candles to fetch for this preset: warm-up + evaluation window */
 export function barsNeeded(def: IndicatorDef, params: Params, interval: Interval): { total: number; warmup: number; capped: boolean } {
   const warmup = warmupOf(def, params, INTERVAL_MINUTES[interval] ?? 60);
@@ -118,6 +126,8 @@ export function evaluateLive(input: {
   nowPrice: number;
   /** Higher-timeframe candles for the trend filter (null when the filter is off) */
   htfKlines: KlineData[] | null;
+  /** BTCUSDT daily candles for the BTC filter (needed only when the preset uses it) */
+  btcKlines?: KlineData[] | null;
   /** Closed candles to evaluate, counted from the anchored start (default: LIVE_EVAL_BARS) */
   evalBars?: number;
 }): LiveEval {
@@ -151,6 +161,12 @@ export function evaluateLive(input: {
     overlays = trend.overlays;
   }
 
+  let btc: Int8Array | null = null;
+  if (cfg.btcFilter) {
+    if (!input.btcKlines?.length) throw new Error("ยังไม่มีข้อมูล BTC รายวันสำหรับตัวกรอง BTC");
+    btc = btcGate(bars, toBars(input.btcKlines), ctx.tfMinutes);
+  }
+
   const r = def.compute(bars, params, ctx);
   const reasons = def.reasons?.(r, params) ?? null;
 
@@ -164,10 +180,13 @@ export function evaluateLive(input: {
   };
   const ext = toBars([...closed, synth]);
   const extRegime = regime ? Int8Array.from([...regime, regime[n - 1]]) : null;
+  const extBtc = btc ? Int8Array.from([...btc, btc[n - 1]]) : null;
   const extReasons = reasons ? [...reasons, null] : null;
   const htf = regime ? cfg.htf : null;
 
   const engine = engineOf(def, params);
+  // The window starts with a pretend account: running out of it must not stop the signals followed live
+  const shared = { startIndex: ctx.startIndex, reasons: extReasons, warmupBars: warmup, regime: extRegime, htf, btc: extBtc, afterRuin: "continue" as const };
   let res: BacktestResult;
   if (engine.kind === "exposure") {
     if (!def.exposure) throw new Error(`${def.id}: exposure() missing`);
@@ -175,17 +194,16 @@ export function evaluateLive(input: {
     res = runExposure(ext, {
       exposure: [...out.exposure, out.exposure[n - 1] ?? 0],
       exitFill: out.exitFill ? [...out.exitFill, null] : undefined,
+      exitWhy: out.exitWhy ? [...out.exitWhy, null] : undefined,
     }, cfg, engine.direction, {
-      startIndex: ctx.startIndex, reasons: extReasons, warmupBars: warmup, fill: engine.fill ?? "nextOpen", regime: extRegime, htf,
+      ...shared, fill: engine.fill ?? "nextOpen",
     });
   } else {
     const sig = def.signals(r, bars, params);
     const extSig = new Int8Array(n + 1);
     extSig.set(sig.subarray ? sig.subarray(0, n) : Array.from(sig).slice(0, n));
     const fill = cfg.fill === "auto" ? def.defaultFill ?? "close" : cfg.fill;
-    res = runBacktest(ext, extSig, cfg, {
-      startIndex: ctx.startIndex, fill, reasons: extReasons, warmupBars: warmup, regime: extRegime, htf,
-    });
+    res = runBacktest(ext, extSig, cfg, { ...shared, fill });
   }
 
   let lastSignal: LiveEval["lastSignal"] = null;
@@ -204,6 +222,8 @@ export function evaluateLive(input: {
     reason: reasons?.[n - 1] ?? null,
     htfState: regime ? regime[n - 1] : null,
     htfLabel,
+    btcState: btc ? btc[n - 1] : null,
+    sizePart: held?.part ?? 1,
     windowReturnPct: res.totalReturnPct,
     windowTrades: res.totalTrades,
     heldSince: held && held.exitReason === "end" ? { time: held.entryTime, price: held.entryPrice } : null,

@@ -162,12 +162,26 @@ export async function deleteRun(id: string): Promise<void> {
 
 export const putRows = (runId: string, key: string, rows: LabRow[]) => dbPut("labRows", { runId, key, rows });
 
+/** Rows stored before the engine stopped at zero: a fall of 100% or more means the money was gone, whatever the return says */
+function fixRow(r: LabRow): LabRow {
+  if (!(r.dd >= 100) || r.ret <= -99.995) return r;
+  const lost = (x: PartStats): PartStats => (x.dd >= 100 ? { ...x, ret: -100, dd: 100 } : x);
+  const inA = !!r.a && r.a.dd >= 100;
+  const { sp: _sp, ...rest } = r;
+  void _sp;
+  return {
+    ...rest, ret: -100, dd: 100,
+    ...(r.a ? { a: lost(r.a) } : {}),
+    ...(r.b ? { b: inA ? { ...r.b, ret: 0, n: 0, win: 0, dd: 0 } : lost(r.b) } : {}),
+  };
+}
+
 /** Dataset key → its rows */
 export async function getRows(runId: string): Promise<Map<string, LabRow[]>> {
   const all = await dbGetAll<{ key: string; rows: LabRow[] }>("labRows", rowsOf(runId));
-  return new Map(all.map((r) => [r.key, r.rows]));
+  return new Map(all.map((r) => [r.key, r.rows.map(fixRow)]));
 }
 
 export async function getDatasetRows(runId: string, key: string): Promise<LabRow[] | null> {
-  return (await dbGet<{ rows: LabRow[] }>("labRows", [runId, key]))?.rows ?? null;
+  return (await dbGet<{ rows: LabRow[] }>("labRows", [runId, key]))?.rows.map(fixRow) ?? null;
 }

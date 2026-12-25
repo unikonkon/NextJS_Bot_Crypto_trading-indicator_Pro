@@ -13,6 +13,7 @@ import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { getIndicator, normalizeParams } from "@/lib/engine/registry";
 import { normalizeHtf } from "@/lib/engine/htf";
+import { extrasText } from "@/lib/engine/labels";
 import { HTF_LABELS, type StopRule } from "@/lib/engine/types";
 import type { BotPreset } from "@/lib/trading/presets";
 import { presetBlocker, presetDirection } from "@/lib/trading/live";
@@ -60,6 +61,7 @@ function PresetCard({ p, selected, disabled, onPick, onRemove }: {
             <p className="text-[11px] text-muted-foreground">
               <b className="text-foreground">{p.symbol}</b> · {p.interval} · {MODE_TEXT[dir]}
               {htf.enabled && <> · <Funnel size={10} className="inline" /> {getIndicator(htf.indicator)?.name ?? htf.indicator} {HTF_LABELS[htf.interval]}</>}
+              {extrasText(p.config).map((x) => ` · ${x}`)}
             </p>
           </div>
           {b && (
@@ -116,6 +118,10 @@ function PresetDetail({ p }: { p: BotPreset }) {
           <span className="text-muted-foreground">Trailing Stop</span><span className="text-right">{stopText(p.config.trailing)}</span>
           <span className="text-muted-foreground">ตัวกรองเทรนด์</span>
           <span className="text-right">{htf.enabled ? `${getIndicator(htf.indicator)?.name ?? htf.indicator} ${HTF_LABELS[htf.interval]}` : "ไม่ใช้"}</span>
+          <span className="text-muted-foreground">ดู BTC ด้วย</span>
+          <span className="text-right">{p.config.btcFilter ? "ใช้ · ซื้อเมื่อ BTC เหนือค่าเฉลี่ย 200 วัน" : "ไม่ใช้"}</span>
+          <span className="text-muted-foreground">เงินต่อไม้</span>
+          <span className="text-right">{p.config.sizing === "calm" ? "น้อยลงตอนแกว่งแรง" : "เต็มจำนวนที่ตั้ง"}</span>
         </div>
       </div>
     </details>
@@ -232,12 +238,21 @@ function StrategyNow({ bot }: { bot: Bot }) {
   const dir = bot.preset ? presetDirection(bot.preset) : "both";
   const canLong = dir !== "short";
   const canShort = !spot && dir !== "long";
-  const filterBlock = ev.htfState === null ? null
+  const btcBlock = ev.btcState === null ? null
+    : ev.btcState === 0 ? "ยังไม่ทราบทิศของ BTC — บอทจะยังไม่เปิดไม้ใหม่"
+    : ev.btcState === -1 && !canShort ? "BTC อยู่ใต้ค่าเฉลี่ย 200 วัน — บอทจะยังไม่ซื้อจนกว่า BTC จะปิดวันกลับขึ้นไปเหนือเส้น"
+    : ev.btcState === 1 && !canLong ? "BTC อยู่เหนือค่าเฉลี่ย 200 วัน — บอทจะยังไม่ชอร์ตจนกว่า BTC จะปิดวันหลุดลงมาใต้เส้น"
+    : null;
+  const htfBlock = ev.htfState === null ? null
     : ev.htfState === 0 ? "ตัวกรองเทรนด์ยังไม่ทราบทิศ — บอทจะยังไม่เปิดไม้ใหม่"
     : ev.htfState === -1 && !canShort
       ? `ตัวกรอง ${ev.htfLabel} ตอนนี้อนุญาตเฉพาะ Short แต่${spot ? " Spot เปิดได้แค่ Long" : "กลยุทธ์นี้เปิดเฉพาะ Long"} — บอทจะยังไม่เข้าไม้จนกว่าตัวกรองจะกลับเป็นขาขึ้น${spot && dir !== "long" ? " (ถ้าต้องการเทรดฝั่ง Short ให้เลือกตลาด Futures)" : ""}`
     : ev.htfState === 1 && !canLong ? `ตัวกรอง ${ev.htfLabel} ตอนนี้อนุญาตเฉพาะ Long แต่กลยุทธ์นี้เปิดเฉพาะ Short — บอทจะยังไม่เข้าไม้จนกว่าตัวกรองจะกลับเป็นขาลง`
     : null;
+  // Each filter may allow a side while together they allow none
+  const clash = !!ev.htfState && !!ev.btcState && ev.htfState !== ev.btcState && !htfBlock && !btcBlock
+    ? `ตัวกรอง ${ev.htfLabel} กับ BTC บอกคนละทาง — บอทจะยังไม่เปิดไม้ใหม่จนกว่าจะไปทางเดียวกัน` : null;
+  const filterBlock = htfBlock ?? btcBlock ?? clash;
   return (
     <Section title="กลยุทธ์ตอนนี้บอกอะไร" desc={`แท่งที่ปิดล่าสุด ${fmtTime(ev.lastClosedTime)} · ราคาปิด ${fmtPrice(ev.lastClose)}`}>
       <div className="space-y-3">
@@ -267,6 +282,15 @@ function StrategyNow({ bot }: { bot: Bot }) {
           <Stat label={ev.htfLabel ? `ตัวกรอง ${ev.htfLabel}` : "ตัวกรองเทรนด์"}
             value={ev.htfState === null ? "ไม่ใช้" : ev.htfState === 1 ? "อนุญาตเฉพาะ Long" : ev.htfState === -1 ? "อนุญาตเฉพาะ Short" : "ยังไม่ทราบทิศ"}
             valueClass={ev.htfState === 1 ? "text-emerald-500" : ev.htfState === -1 ? "text-red-500" : undefined} />
+          {ev.btcState !== null && (
+            <Stat label="ดู BTC ด้วย"
+              value={ev.btcState === 1 ? "อนุญาตเฉพาะ Long" : ev.btcState === -1 ? "อนุญาตเฉพาะ Short" : "ยังไม่ทราบทิศ"}
+              valueClass={ev.btcState === 1 ? "text-emerald-500" : ev.btcState === -1 ? "text-red-500" : undefined}
+              sub="BTC เทียบค่าเฉลี่ย 200 วัน" />
+          )}
+          {bot.preset?.config.sizing === "calm" && ev.target && (
+            <Stat label="เงินของไม้นี้" value={`${Math.round(ev.sizePart * 100)}% ของที่ตั้งไว้`} sub="ลงน้อยลงเมื่อราคาแกว่งแรง" />
+          )}
           <Stat label="Backtest ช่วงที่บอทประเมิน"
             value={fmtPct(ev.windowReturnPct)} valueClass={toneClass(ev.windowReturnPct)}
             sub={`${ev.windowTrades} เทรด ใน ${ev.evalBars.toLocaleString()} แท่ง${spot && dir === "both" ? " (เฉพาะ Long)" : ""}`} />

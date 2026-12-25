@@ -32,6 +32,9 @@ import cci from "./cci";
 import vwap from "./vwap";
 import obv from "./obv";
 import cdcObv from "./cdc-obv";
+import keltner from "./keltner";
+import high50 from "./high50";
+import turtle from "./turtle";
 import { V2_DEFS } from "./v2";
 import { V3_DEFS } from "./v3";
 import { PENNANT_DEFS } from "./pennant";
@@ -63,4 +66,8 @@ export const INDICATORS: IndicatorDef[] = [
   ...V3_DEFS,
   // lib/indicators-pennant.ts — Pennant Triangle [1h] (Craig Percoco) from Pine
   ...PENNANT_DEFS,
+  // Trend-following styles picked from the 5-year study
+  keltner,
+  high50,
+  turtle,
 ];

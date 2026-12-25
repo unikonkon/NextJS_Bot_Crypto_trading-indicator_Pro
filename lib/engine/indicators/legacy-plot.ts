@@ -1,4 +1,4 @@
-import type { Bars, LinePlot, PlotOutput } from "../types";
+import type { Bars, ExitReason, LinePlot, PlotOutput } from "../types";
 
 type Series = (number | null)[];
 
@@ -34,6 +34,16 @@ export function levelLines(stop?: Series, target?: Series): LinePlot[] {
   if (stop) out.push({ kind: "line", title: "Stop", color: "rgba(239,68,68,0.8)", style: 2, values: stop });
   if (target) out.push({ kind: "line", title: "Target", color: "rgba(16,185,129,0.8)", style: 2, values: target });
   return out;
+}
+
+/** What closed the position inside a bar, read from the strategy's own explanation of that bar */
+export function exitWhyOf(exitFill: (number | null)[] | undefined, reason: (string | null)[]): (ExitReason | null)[] | undefined {
+  return exitFill?.map((v, i) => {
+    const t = v === null ? null : reason[i];
+    if (!t) return null;
+    if (/trailing|จุดคุ้มทุน/i.test(t)) return "trailing";
+    return /TP|เป้า/.test(t) && !/SL/.test(t) ? "takeProfit" : /SL|stop/i.test(t) ? "stopLoss" : null;
+  });
 }
 
 export function mergePlots(...parts: PlotOutput[]): PlotOutput {

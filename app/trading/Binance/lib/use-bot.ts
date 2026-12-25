@@ -13,11 +13,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getIndicator, htfApplies, htfIndicator, htfWarmupBars, normalizeParams } from "@/lib/engine/registry";
 import { normalizeHtf } from "@/lib/engine/htf";
-import { HTF_MINUTES, type Side } from "@/lib/engine/types";
+import { BTC_FILTER, HTF_MINUTES, type Side } from "@/lib/engine/types";
 import type { KlineData } from "@/lib/types/kline";
 import type { BotPreset } from "@/lib/trading/presets";
 import {
-  INTERVAL_MS, LIVE_EVAL_BARS, LIVE_GROW_BARS, barsNeeded, evaluateLive, fetchLatest, floorToStep, mergeCandles, presetBlocker, splitClosed,
+  INTERVAL_MS, LIVE_EVAL_BARS, LIVE_GROW_BARS, barsNeeded, btcBarsNeeded, evaluateLive, fetchLatest, floorToStep, mergeCandles, presetBlocker, splitClosed,
   stopHit, stopsFor, trailLevel, usesLiveStops, type LiveEval, type LiveStops, type Market,
 } from "@/lib/trading/live";
 import { ApiError, api, hintFor, type Creds, type SymbolRules } from "./api";
@@ -203,6 +203,8 @@ export function useBot(opts: { creds: Creds | null; presets: BotPreset[] }) {
   const tickingRef = useRef(false);
   const candlesRef = useRef<KlineData[]>([]);
   const htfRef = useRef<KlineData[]>([]);
+  /** BTC daily candles for the BTC filter */
+  const btcRef = useRef<KlineData[]>([]);
   /** Market the cached candles belong to (symbol|interval) and the cached filter timeframe */
   const candlesKeyRef = useRef("");
   const htfKeyRef = useRef("");
@@ -261,15 +263,22 @@ export function useBot(opts: { creds: Creds | null; presets: BotPreset[] }) {
       setPrice(now);
       let qty: string;
       let entry = now;
+      // Less money while the candles swing, when the preset was tested that way — never below what the exchange accepts
+      const part = p.config.sizing === "calm" ? Math.min(1, ev?.sizePart ?? 1) : 1;
 
       if (s.market === "spot") {
         if (side !== "long") return false;
         if (rules.minNotional && s.amountUsdt < rules.minNotional) {
           throw new Error(`จำนวนเงินต่อไม้ ${s.amountUsdt} USDT ต่ำกว่าขั้นต่ำของคู่นี้ (${rules.minNotional} USDT)`);
         }
-        const res = await api.spotOrder(c, { symbol, side: "BUY", type: "MARKET", quoteOrderQty: String(s.amountUsdt), testOrder: s.test });
+        let spend = s.amountUsdt;
+        if (part < 1) {
+          const scaled = Math.max(s.amountUsdt * part, (rules.minNotional ?? 0) * 1.01);
+          spend = Math.min(s.amountUsdt, scaled >= 1 ? Math.ceil(scaled * 100) / 100 : Number(scaled.toFixed(8)));
+        }
+        const res = await api.spotOrder(c, { symbol, side: "BUY", type: "MARKET", quoteOrderQty: String(spend), testOrder: s.test });
         if (s.test) {
-          qty = floorToStep(s.amountUsdt / now, rules.stepSize);
+          qty = floorToStep(spend / now, rules.stepSize);
         } else {
           const exec = parseFloat(res.executedQty ?? "0");
           const quote = parseFloat(res.cummulativeQuoteQty ?? "0");
@@ -280,7 +289,12 @@ export function useBot(opts: { creds: Creds | null; presets: BotPreset[] }) {
         }
       } else {
         const notional = s.amountUsdt * s.leverage;
-        qty = floorToStep(notional / now, rules.stepSize);
+        qty = floorToStep((notional * part) / now, rules.stepSize);
+        if (part < 1) {
+          const step = parseFloat(rules.stepSize);
+          const least = floorToStep(Math.max(parseFloat(rules.minQty), (rules.minNotional ?? 0) / now) + step * 0.999, rules.stepSize);
+          if (parseFloat(qty) < parseFloat(least) && parseFloat(least) * now <= notional) qty = least;
+        }
         if (!(parseFloat(qty) > 0) || parseFloat(qty) < parseFloat(rules.minQty)) {
           throw new Error(`จำนวนสัญญาต่ำกว่าขั้นต่ำ (${rules.minQty} ${rules.baseAsset}) — เพิ่มเงินต่อไม้หรือ Leverage`);
         }
@@ -304,7 +318,7 @@ export function useBot(opts: { creds: Creds | null; presets: BotPreset[] }) {
       const value = parseFloat(qty) * entry;
       log("open",
         `${s.test ? "[ทดสอบ] " : ""}เปิด ${side === "long" ? "Long" : "Short"} ${qty} ${rules.baseAsset} @ ${entry.toLocaleString(undefined, { maximumFractionDigits: 8 })}`,
-        `${s.market === "futures" ? `Futures ${s.leverage}x · มูลค่า ≈ ${value.toFixed(2)} USDT · margin ≈ ${(value / s.leverage).toFixed(2)} USDT` : `Spot · ใช้ ≈ ${value.toFixed(2)} USDT`}${stops ? ` · SL ${stops.sl?.toFixed(4) ?? "—"} · TP ${stops.tp?.toFixed(4) ?? "—"}` : ""}`);
+        `${s.market === "futures" ? `Futures ${s.leverage}x · มูลค่า ≈ ${value.toFixed(2)} USDT · margin ≈ ${(value / s.leverage).toFixed(2)} USDT` : `Spot · ใช้ ≈ ${value.toFixed(2)} USDT`}${stops ? ` · SL ${stops.sl?.toFixed(4) ?? "—"} · TP ${stops.tp?.toFixed(4) ?? "—"}` : ""}${part < 1 ? ` · ลงเงินราว ${Math.round(part * 100)}% ของที่ตั้งไว้ เพราะราคาแกว่งแรง` : ""}`);
       return true;
     } catch (err) {
       const e = errText(err);
@@ -487,8 +501,19 @@ export function useBot(opts: { creds: Creds | null; presets: BotPreset[] }) {
       htf = htfRef.current;
     }
 
+    // BTC daily candles for the BTC filter
+    let btc: KlineData[] | null = null;
+    if (p.config.btcFilter) {
+      const want = btcBarsNeeded(closed.length, tfMs);
+      const cur = btcRef.current;
+      const fresh = cur.length ? await fetchLatest(BTC_FILTER.symbol, BTC_FILTER.interval, 3) : [];
+      const whole = cur.length < want || (fresh.length > 0 && fresh[0].openTime > cur[cur.length - 1].openTime + 86_400_000);
+      btcRef.current = whole ? await fetchLatest(BTC_FILTER.symbol, BTC_FILTER.interval, want + 30) : mergeCandles(cur, fresh, Infinity);
+      btc = btcRef.current;
+    }
+
     const nowPrice = forming ? +forming.open : +last.close;
-    const ev = evaluateLive({ preset: p, market: s.market, closed, nowPrice, htfKlines: htf, evalBars });
+    const ev = evaluateLive({ preset: p, market: s.market, closed, nowPrice, htfKlines: htf, btcKlines: btc, evalBars });
     lastEvalBarRef.current = last.openTime;
     lastEvalRef.current = ev;
     setEvalInfo(ev);

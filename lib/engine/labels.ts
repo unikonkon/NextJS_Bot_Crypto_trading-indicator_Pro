@@ -1,0 +1,19 @@
+import type { BacktestConfig } from "./types";
+
+export const CALM_LABEL = "ลงเงินน้อยลงตอนแกว่งแรง";
+export const BTC_LABEL = "ดู BTC ด้วย";
+
+/**
+ * Set the money / BTC options. An option that is off is left out, always in the same order, so a setup compares
+ * equal to one saved before these options existed.
+ */
+export function withExtras(c: BacktestConfig, patch: Pick<BacktestConfig, "sizing" | "btcFilter">): BacktestConfig {
+  const { sizing, btcFilter, ...rest } = c;
+  const now = { sizing, btcFilter, ...patch };
+  return { ...rest, ...(now.sizing === "calm" ? { sizing: "calm" as const } : {}), ...(now.btcFilter ? { btcFilter: true } : {}) };
+}
+
+/** The settings that are not on by default, in words — money per trade and the BTC filter */
+export function extrasText(c: Pick<BacktestConfig, "sizing" | "btcFilter"> | null | undefined): string[] {
+  return [...(c?.btcFilter ? [BTC_LABEL] : []), ...(c?.sizing === "calm" ? [CALM_LABEL] : [])];
+}

@@ -13,7 +13,7 @@ import { EXIT_REASON_LABEL, fmtDate, fmtPct, toneClass } from "../lib/format";
 import { useMediaQuery } from "../lib/use-media";
 import { EquityChart } from "./equity-chart";
 import PriceChart, { type ChartIndicator } from "./price-chart";
-import { TradeList } from "./results-panel";
+import { RuinNote, TradeList } from "./results-panel";
 import { TradeNav } from "./trade-nav";
 
 type State =
@@ -144,6 +144,7 @@ export function BacktestView({ setup, actions, load = loadBacktest, priceDigits 
 
   return (
     <div className="space-y-3 p-3 sm:p-4">
+      <RuinNote result={r} />
       {/* Headline */}
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <div className="min-w-0">
@@ -181,6 +182,8 @@ export function BacktestView({ setup, actions, load = loadBacktest, priceDigits 
         {r.htf && (
           <> · ตัวกรอง {getIndicator(r.htf.indicator)?.name ?? r.htf.indicator} {HTF_LABELS[r.htf.interval]} กันไว้ <b className="text-foreground">{r.htf.blocked.toLocaleString()}</b> สัญญาณที่สวนเทรนด์ใหญ่</>
         )}
+        {r.btc && <> · ดู BTC ด้วย กันไว้ <b className="text-foreground">{r.btc.blocked.toLocaleString()}</b> สัญญาณ</>}
+        {setup.config.sizing === "calm" && " · ลงเงินน้อยลงตอนแกว่งแรง"}
       </p>
 
       {/* Price chart with every entry / exit */}

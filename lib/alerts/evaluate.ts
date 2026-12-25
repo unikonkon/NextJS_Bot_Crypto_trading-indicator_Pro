@@ -6,11 +6,11 @@
  * backtest holds never changes because the window slid. Unlike the bot nothing is cached between calls:
  * every evaluation loads the whole window again (one call per candle close).
  */
-import { HTF_MINUTES, type Side } from "@/lib/engine/types";
+import { BTC_FILTER, HTF_MINUTES, type Side } from "@/lib/engine/types";
 import { normalizeHtf } from "@/lib/engine/htf";
 import { getIndicator, htfApplies, htfIndicator, htfWarmupBars, normalizeParams } from "@/lib/engine/registry";
 import {
-  INTERVAL_MS, LIVE_EVAL_BARS, barsNeeded, evaluateLive, latestCandles, presetBlocker, splitClosed, stopsFor, usesLiveStops,
+  INTERVAL_MS, LIVE_EVAL_BARS, barsNeeded, btcBarsNeeded, evaluateLive, latestCandles, presetBlocker, splitClosed, stopsFor, usesLiveStops,
   type LiveEval, type LiveStops,
 } from "@/lib/trading/live";
 import { parseKline, type BinanceKlineRaw, type KlineData } from "@/lib/types/kline";
@@ -35,6 +35,17 @@ async function binancePage(params: Record<string, string>): Promise<KlineData[]>
 }
 
 export const fetchLatestServer = (symbol: string, interval: string, total: number) => latestCandles(binancePage, symbol, interval, total);
+
+let btcDaily: { at: number; rows: KlineData[]; asked: number } | null = null;
+/** BTC daily candles, shared by the watches checked in one go (never kept past the end of a UTC day) */
+async function fetchBtcDaily(total: number): Promise<KlineData[]> {
+  const now = Date.now();
+  const c = btcDaily;
+  if (c && c.asked >= total && now - c.at < 30_000 && Math.floor(now / 86_400_000) === Math.floor(c.at / 86_400_000)) return c.rows;
+  const rows = await fetchLatestServer(BTC_FILTER.symbol, BTC_FILTER.interval, total);
+  btcDaily = { at: now, rows, asked: total };
+  return rows;
+}
 
 /** Why a watch cannot be followed (null = OK) */
 export function watchBlocker(w: Pick<AlertWatch, "preset" | "market">): string | null {
@@ -116,8 +127,10 @@ export async function evaluateWatch(w: AlertWatch, prevState: WatchState | null)
     htf = await fetchLatestServer(p.symbol, filter.interval, want);
   }
 
+  const btc = p.config.btcFilter ? await fetchBtcDaily(btcBarsNeeded(closed.length, tfMs)) : null;
+
   const price = forming ? +forming.open : +last.close;
-  const ev = evaluateLive({ preset: p, market: w.market, closed, nowPrice: price, htfKlines: htf, evalBars: closed.length - first });
+  const ev = evaluateLive({ preset: p, market: w.market, closed, nowPrice: price, htfKlines: htf, btcKlines: btc, evalBars: closed.length - first });
   const target: Side | null = w.market === "spot" && ev.target === "short" ? null : ev.target;
   const changed = primed && target !== prev.target;
 

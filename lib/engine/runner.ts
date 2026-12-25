@@ -1,5 +1,6 @@
 import { runBacktest, runExposure, splitStats, toSummary } from "./backtest";
 import { normalizeHtf } from "./htf";
+import { fillNotes } from "./notes";
 import { ComputeCache, engineOf, getIndicator, normalizeParams, planRun } from "./registry";
 import type { BacktestConfig, BacktestResult, BacktestSummary, FillMode, Params } from "./types";
 
@@ -32,9 +33,13 @@ export function runJob(cache: ComputeCache, job: RunJob): JobOutput {
   }
 
   const trend = cache.htfTrend(job.config.htf, ctx.tfMinutes);
-  const filter = trend ? { regime: trend.regime, htf: normalizeHtf(job.config.htf) } : {};
+  const filter = {
+    ...(trend ? { regime: trend.regime, htf: normalizeHtf(job.config.htf) } : {}),
+    btc: job.config.btcFilter ? cache.btcGate(ctx.tfMinutes) : null,
+  };
   const r = cache.compute(def, params, ctx);
-  const reasons = def.reasons?.(r, params) ?? null;
+  // Only the full result shows them
+  const reasons = job.full ? def.reasons?.(r, params) ?? null : null;
   const engine = engineOf(def, params);
   let result: BacktestResult;
   if (engine.kind === "exposure") {
@@ -48,7 +53,7 @@ export function runJob(cache: ComputeCache, job: RunJob): JobOutput {
       startIndex: ctx.startIndex, fill, reasons, warmupBars: warmup, ...filter,
     });
   }
-  if (job.full) return result;
+  if (job.full) return fillNotes(result, def);
   const summary = toSummary(result);
   if (job.splitAt !== undefined) summary.parts = splitStats(bars, result, job.splitAt);
   return summary;

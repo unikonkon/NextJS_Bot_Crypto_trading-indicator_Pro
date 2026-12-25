@@ -5,7 +5,7 @@
  * One of them can be the "startup" strategy: /klines then opens with it instead of the last used setup.
  */
 import type { Interval } from "@/lib/types/kline";
-import { toSummary } from "@/lib/engine/backtest";
+import { fixOldRuin, toSummary } from "@/lib/engine/backtest";
 import type { BacktestConfig, BacktestResult, BacktestSummary, Bars, Params } from "@/lib/engine/types";
 import { dbDelete, dbGet, dbGetAll, dbPut } from "./db";
 
@@ -142,15 +142,17 @@ function valid(s: unknown): s is SavedStrategy {
   return !!x && typeof x.id === "string" && typeof x.indicatorId === "string" && !!x.result && !!x.data;
 }
 
+const fixed = (s: SavedStrategy): SavedStrategy => ({ ...s, result: fixOldRuin(s.result) });
+
 /** Newest first */
 export async function listSaved(): Promise<SavedStrategy[]> {
   const all = await dbGetAll<SavedStrategy>("saved");
-  return all.filter(valid).sort((a, b) => b.savedAt - a.savedAt);
+  return all.filter(valid).map(fixed).sort((a, b) => b.savedAt - a.savedAt);
 }
 
 export async function getSaved(id: string): Promise<SavedStrategy | null> {
   const s = await dbGet<SavedStrategy>("saved", id);
-  return valid(s) ? s : null;
+  return valid(s) ? fixed(s) : null;
 }
 
 /** Overwrite the entry `id` with a new setup + result, keeping its name and note */
