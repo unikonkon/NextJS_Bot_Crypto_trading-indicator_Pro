@@ -20,7 +20,7 @@ import { Segmented } from "@/components/ui/segmented";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { HTF_CHOICES, htfBest } from "@/lib/engine/htf";
-import { extrasText } from "@/lib/engine/labels";
+import { costText, extrasText, STOP_CAUTION, TUNE_CAUTION } from "@/lib/engine/labels";
 import { categoriesInUse, getIndicator, listIndicators, normalizeParams, sourcesInUse } from "@/lib/engine/registry";
 import {
   CATEGORY_LABELS, HTF_INTERVALS, HTF_LABELS, HTF_MINUTES, SOURCE_LABELS,
@@ -50,7 +50,7 @@ import { rowSetup, saveRow, setupText, type RowRef } from "./lib/setup";
 import { forgetLabRun, getLabServerState, getLabState, resumeLabRun, shapeOfRun, startLabRun, stopLabRun, subscribeLab, type LabProgress } from "./lib/runner";
 import { deleteRun, getDatasetRows, getRows, listRuns, type LabRow, type LabRun } from "./lib/store";
 import { STOP_KINDS, stopCount, stopGrid, TUNE_DEPTHS, TUNE_SPLIT, tunePlan, usesStops, type TuneDepth } from "./lib/tune";
-import { Chip, filterLabel, fmtCompact, fmtDur, Label, nameOf, Step } from "./ui/parts";
+import { Caution, Chip, filterLabel, fmtCompact, fmtDur, Label, nameOf, Step } from "./ui/parts";
 import { ResultsView } from "./ui/results";
 
 const TOP = SYMBOL_CATEGORIES[0].coins.map((c) => `${c}USDT`);
@@ -66,7 +66,7 @@ const noSubscribe = () => () => {};
 const MODE_LABEL = { long: "Long อย่างเดียว", short: "Short อย่างเดียว", both: "Long + Short" } as const;
 const stopText = (label: string, r: StopRule) => `${label} ${r.kind === "none" ? "ปิด" : r.kind === "pct" ? `${r.value}%` : `${r.value}×ATR`}`;
 const settingsText = (c: BacktestConfig) =>
-  `${MODE_LABEL[c.mode]} · ${stopText("SL", c.stopLoss)} · ${stopText("TP", c.takeProfit)}${c.trailing.kind !== "none" ? ` · ${stopText("Trailing", c.trailing)}` : ""}${extrasText(c).map((x) => ` · ${x}`).join("")} · ค่าธรรมเนียม ${c.feesPct}%`;
+  `${MODE_LABEL[c.mode]} · ${stopText("SL", c.stopLoss)} · ${stopText("TP", c.takeProfit)}${c.trailing.kind !== "none" ? ` · ${stopText("Trailing", c.trailing)}` : ""}${extrasText(c).map((x) => ` · ${x}`).join("")} · หัก${costText(c)}`;
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -702,6 +702,7 @@ export default function LabPage() {
               <span className="text-[11px] leading-snug"><span className="flex items-center gap-1 font-medium"><SlidersHorizontal size={13} /> ลองชุดค่ารอบ ๆ ค่าที่ตั้งไว้ของทุกกลยุทธ์ในขั้น 2</span>
                 <span className="text-[10px] text-muted-foreground">ระบบเลือกค่าให้: ครึ่งหนึ่งถึงหนึ่งเท่าครึ่งของค่าที่ตั้งไว้ ไม่เกินช่วงที่ indicator อนุญาต · จำนวนรอบจะคูณขึ้นตามนี้</span></span>
             </label>
+            <Caution>{TUNE_CAUTION}</Caution>
             {plan.tuneOn && (
               <>
                 <div className="space-y-1.5">
@@ -746,6 +747,7 @@ export default function LabPage() {
               <span className="text-[11px] leading-snug"><span className="flex items-center gap-1 font-medium"><Target size={13} /> ลองทุกระยะ Stop Loss × ทุกเป้า Take Profit</span>
                 <span className="text-[10px] text-muted-foreground">ระยะคิดจากความผันผวนของราคา (ATR) จึงพอดีกับเหรียญและ timeframe นั้น · เป้ากำไรไม่ต่ำกว่าระยะ SL · จำนวนรอบจะคูณขึ้นตามนี้</span></span>
             </label>
+            <Caution>{STOP_CAUTION}</Caution>
             {plan.stopsOn && (
               <>
                 <div className="space-y-1.5">
@@ -979,6 +981,7 @@ export default function LabPage() {
           <BacktestView
             key={setupId(viewSetup.view)}
             setup={viewSetup.view}
+            crypto
             actions={(loaded) => {
               const saved = savedKeys.has(viewSetup.savedKey);
               return (

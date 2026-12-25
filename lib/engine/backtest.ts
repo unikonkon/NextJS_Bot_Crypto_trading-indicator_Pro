@@ -65,6 +65,8 @@ export interface RunOptions {
   afterRuin?: "stop" | "continue";
 }
 
+const DAY_MS = 86_400_000;
+
 const sideSign = (s: Side) => (s === "long" ? 1 : -1);
 
 /** Share of the account for a trade decided at bar `idx`: less money when a candle swings more than 1 % */
@@ -90,8 +92,15 @@ class Book {
   /** Bar where the account was lost */
   ruinedIdx: number | null = null;
 
-  constructor(private bars: Bars, private costPct: number, private opts: RunOptions) {
+  /** @param longHoldPct % of its size a Long pays per day it is held */
+  constructor(private bars: Bars, private costPct: number, private opts: RunOptions, private longHoldPct = 0) {
     this.curve = new Array<number>(bars.length).fill(0);
+  }
+
+  /** Holding cost of the open position up to bar `i`, % of its size */
+  private held(p: OpenPosition, i: number): number {
+    if (p.side !== "long" || !(this.longHoldPct > 0)) return 0;
+    return ((this.bars.time[i] - this.bars.time[p.entryIdx]) / DAY_MS) * this.longHoldPct;
   }
 
   /** No more trades: the money is gone */
@@ -121,7 +130,7 @@ class Book {
     const p = this.pos;
     if (!p) return;
     const gross = (sideSign(p.side) * (price - p.entryPrice) / p.entryPrice) * 100;
-    let pnlPct = gross - 2 * this.costPct;
+    let pnlPct = gross - 2 * this.costPct - this.held(p, i);
     const lost = (p.size * pnlPct) / 100 <= -1;
     // The loss cannot be larger than the account
     if (lost) pnlPct = -100 / p.size;
@@ -147,8 +156,8 @@ class Book {
   }
 
   /** Price at which the open position has lost the whole account (null: it cannot) */
-  private ruinPrice(p: OpenPosition): number | null {
-    const move = 1 / p.size - (2 * this.costPct) / 100;
+  private ruinPrice(p: OpenPosition, i: number): number | null {
+    const move = 1 / p.size - (2 * this.costPct + this.held(p, i)) / 100;
     if (p.side === "short") return p.entryPrice * (1 + Math.max(0, move));
     // Coins bought with the account's own money survive any wick — only a loan can take them away
     return p.size > 1 ? p.entryPrice * (1 - Math.max(0, move)) : null;
@@ -161,7 +170,7 @@ class Book {
   checkRuin(i: number, stop: number | null): boolean {
     const p = this.pos;
     if (!p || i < p.stopsFrom || this.ruinedIdx !== null) return false;
-    const at = this.ruinPrice(p);
+    const at = this.ruinPrice(p, i);
     if (at === null) return false;
     const short = p.side === "short";
     if (short ? this.bars.high[i] < at : this.bars.low[i] > at) return false;
@@ -179,7 +188,7 @@ class Book {
   mark(i: number) {
     const p = this.pos;
     if (p) {
-      const unreal = (sideSign(p.side) * (this.bars.close[i] - p.entryPrice)) / p.entryPrice;
+      const unreal = (sideSign(p.side) * (this.bars.close[i] - p.entryPrice)) / p.entryPrice - this.held(p, i) / 100;
       this.curve[i] = (Math.max(0, this.equity * (1 + p.size * unreal)) - 1) * 100;
       this.barsInPos++;
     } else {
@@ -219,7 +228,7 @@ export function runBacktest(bars: Bars, signals: ArrayLike<number>, cfg: Backtes
   const costPct = Math.max(0, cfg.feesPct) + Math.max(0, cfg.slippagePct);
   const allowLong = cfg.mode !== "short";
   const allowShort = cfg.mode !== "long";
-  const book = new Book(bars, costPct, opts);
+  const book = new Book(bars, costPct, opts, cfg.longHoldPct);
 
   const rules = [cfg.stopLoss, cfg.takeProfit, cfg.trailing];
   const calm = cfg.sizing === "calm";
@@ -338,7 +347,7 @@ export function runExposure(bars: Bars, out: ExposureOutput, cfg: BacktestConfig
   const n = bars.length;
   const start = Math.max(0, Math.min(opts.startIndex ?? 0, Math.max(0, n - 1)));
   const costPct = Math.max(0, cfg.feesPct) + Math.max(0, cfg.slippagePct);
-  const book = new Book(bars, costPct, opts);
+  const book = new Book(bars, costPct, opts, cfg.longHoldPct);
   const { exposure, exitFill } = out;
   const target = (i: number) => (i >= start && i < n ? (Number.isFinite(exposure[i]) ? exposure[i] : 0) : 0);
 
@@ -580,6 +589,51 @@ export function onGrid(time: ArrayLike<number>, values: ArrayLike<number>, tfMs:
     out[k] = i < 0 ? 0 : values[i];
   }
   return out;
+}
+
+/** One calendar year of a test: what the strategy made and what holding made, both from that year's own start */
+export interface YearRow {
+  year: number;
+  ret: number;
+  hold: number;
+  /** Days tested, when the test covers only a part of this year (null = the whole year) */
+  days: number | null;
+}
+
+/** Start and end of a year may miss this much and still count as the whole year */
+const YEAR_SLACK = 7 * DAY_MS;
+
+/**
+ * An equity curve and its buy & hold line (both in % from the start) cut into calendar years (UTC, like the daily
+ * candles). `time[i]` = when the value i was reached. The years multiplied together give the total again.
+ */
+export function byYear(time: ArrayLike<number>, curve: ArrayLike<number>, hold: ArrayLike<number>, start: number): YearRow[] {
+  const out: YearRow[] = [];
+  const n = Math.min(time.length, curve.length, hold.length);
+  let eq = 1, held = 1, from = start;
+  for (let i = 0; i < n; i++) {
+    // A value reached exactly at midnight on 1 January closes the year before
+    const year = new Date(time[i] - 1).getUTCFullYear();
+    if (i + 1 < n && new Date(time[i + 1] - 1).getUTCFullYear() === year) continue;
+    const eqEnd = 1 + curve[i] / 100, heldEnd = 1 + hold[i] / 100;
+    out.push({
+      year,
+      ret: eq > 0 ? (eqEnd / eq - 1) * 100 : 0,
+      hold: held > 0 ? (heldEnd / held - 1) * 100 : 0,
+      days: from > Date.UTC(year, 0, 1) + YEAR_SLACK || time[i] < Date.UTC(year + 1, 0, 1) - YEAR_SLACK
+        ? Math.max(1, Math.round((time[i] - from) / DAY_MS)) : null,
+    });
+    eq = eqEnd; held = heldEnd; from = time[i];
+  }
+  return out;
+}
+
+/** The same for one backtest (`tfMs` = length of its candles) */
+export function yearsOf(bars: Bars, r: BacktestResult, tfMs: number): YearRow[] {
+  const from = r.startIndex;
+  const c0 = bars.close[from];
+  if (bars.length - from < 2 || !(c0 > 0)) return [];
+  return byYear(bars.time.slice(from).map((t) => t + tfMs), r.equityCurve.slice(from), bars.close.slice(from).map((c) => (c / c0 - 1) * 100), bars.time[from]);
 }
 
 /** The account was lost: nothing after that point counts */

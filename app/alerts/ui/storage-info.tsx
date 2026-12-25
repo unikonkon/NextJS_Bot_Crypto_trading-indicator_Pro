@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { Cloud, Database, DeviceMobile } from "@phosphor-icons/react";
 import { MAX_PRESETS } from "@/lib/trading/presets";
-import { MAX_DEVICES, MAX_LOG, MAX_WATCHES, type ServerStatus } from "@/lib/alerts/types";
+import { MAX_ALL_COINS, MAX_DEVICES, MAX_LOG, MAX_WATCHES, type ServerStatus } from "@/lib/alerts/types";
 
 function Limit({ label, max, then }: { label: string; max: string; then: string }) {
   return (
@@ -52,6 +52,7 @@ export function StorageInfo({ storage }: { storage: ServerStatus["storage"] }) {
         <p className="mb-1.5 font-semibold text-foreground">เก็บได้สูงสุด</p>
         <ul className="divide-y border">
           <Limit label="กลยุทธ์ที่ให้ server เฝ้า" max={`${MAX_WATCHES}`} then="เพิ่มไม่ได้ — ลบรายการที่ไม่ใช้ก่อน" />
+          <Limit label="เหรียญที่เฝ้ารวมทุกกลยุทธ์" max={`${MAX_ALL_COINS}`} then="เพิ่มไม่ได้ — ลดเหรียญหรือลบชุดที่ไม่ใช้ก่อน" />
           <Limit label="แจ้งเตือนล่าสุด" max={`${MAX_LOG}`} then="ใหม่สุดอยู่บน รายการเก่าเกินนี้ถูกลบอัตโนมัติ" />
           <Limit label="เครื่องที่รับ Web Push" max={`${MAX_DEVICES}`} then="เพิ่มไม่ได้ — ลบเครื่องเก่าก่อน" />
           <Limit label="แชท Telegram" max={`${MAX_DEVICES}`} then="แชทที่เก่าที่สุดหลุดออก" />

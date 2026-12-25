@@ -4,11 +4,12 @@ import { useMemo, useState } from "react";
 import { TrendUp, TrendDown, CaretLeft, CaretRight, CaretDown, ChartLineUp } from "@phosphor-icons/react";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/utils";
-import { isRuined } from "@/lib/engine/backtest";
+import { isRuined, yearsOf } from "@/lib/engine/backtest";
 import { getIndicator } from "@/lib/engine/registry";
 import { HTF_LABELS, type BacktestResult, type Bars, type IndicatorDef, type SideStats, type Trade, type TradeMode } from "@/lib/engine/types";
 import { EquityChart } from "./equity-chart";
 import { KlineTable } from "./kline-table";
+import { YearTable } from "./year-table";
 import { EXIT_REASON_LABEL, fmtDate, fmtDay, fmtPct, fmtPrice, toneClass } from "../lib/format";
 
 interface Props {
@@ -21,6 +22,10 @@ interface Props {
   onPickTrade?: (t: Trade) => void;
   /** Trade currently shown on the chart */
   picked?: Trade | null;
+  /** Show the result year by year next to buy & hold */
+  yearly?: boolean;
+  /** What the result has taken off, in words */
+  costs?: string;
 }
 
 const MODE_LABEL: Record<TradeMode, string> = { long: "ขาขึ้น (Long)", short: "ขาลง (Short)", both: "ทั้งสองทาง" };
@@ -174,7 +179,7 @@ export function RuinNote({ result }: { result: BacktestResult }) {
   );
 }
 
-export function ResultsPanel({ result, def, mode, bars, running, onPickTrade, picked }: Props) {
+export function ResultsPanel({ result, def, mode, bars, running, onPickTrade, picked, yearly, costs }: Props) {
   const [showRaw, setShowRaw] = useState(false);
 
   const start = result?.startIndex ?? 0;
@@ -183,6 +188,7 @@ export function ResultsPanel({ result, def, mode, bars, running, onPickTrade, pi
     return bars.close.slice(start).map((c) => ((c - c0) / c0) * 100);
   }, [bars, start]);
   const curve = useMemo(() => result?.equityCurve.slice(start) ?? [], [result, start]);
+  const years = useMemo(() => (yearly && result && bars.length > 1 ? yearsOf(bars, result, bars.time[1] - bars.time[0]) : []), [yearly, result, bars]);
 
   if (!result) {
     return (
@@ -265,8 +271,11 @@ export function ResultsPanel({ result, def, mode, bars, running, onPickTrade, pi
             <span><span className="mr-1 inline-block h-0.5 w-3 bg-up align-middle" />กลยุทธ์ (ทบต้น, รวมกำไรที่ยังไม่ปิด)</span>
             <span><span className="mr-1 inline-block w-3 border-t border-dashed border-current align-middle" />ซื้อแล้วถือ</span>
           </p>
+          {costs && <p className="mt-1 text-[10px] text-muted-foreground">หักแล้ว: {costs}</p>}
         </div>
       </div>
+
+      {years.length > 1 && <YearTable rows={years} className="border bg-card p-3 lg:p-4" />}
 
       {/* Stats */}
       <div className="grid grid-cols-2 gap-px border bg-border sm:grid-cols-4">

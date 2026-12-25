@@ -5,7 +5,9 @@ import { deliver } from "@/lib/alerts/notify";
 import { K, StorageError, appendLog, asChannels, asLog, asStates, asWatches, kvGet, kvSet, loadChannels } from "@/lib/alerts/store";
 import { tgBotName, tgFindStart, tgSend } from "@/lib/alerts/telegram";
 import { runTick } from "@/lib/alerts/tick";
-import { MAX_DEVICES, MAX_WATCHES, type AlertMarket, type AlertWatch, type AlertsView, type Channels } from "@/lib/alerts/types";
+import { estimateQuota } from "@/lib/alerts/quota";
+import { coinsOf, sameCoins, unitsOf } from "@/lib/alerts/units";
+import { MAX_ALL_COINS, MAX_DEVICES, MAX_WATCHES, MAX_WATCH_COINS, type AlertMarket, type AlertWatch, type AlertsView, type Channels } from "@/lib/alerts/types";
 import type { BotPreset } from "@/lib/trading/presets";
 
 export const dynamic = "force-dynamic";
@@ -25,6 +27,8 @@ class Refused extends Error {
 const uid = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const str = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : "");
+/** Free CPU all watches together may reach when a basket is added */
+const BASKET_CPU_PCT = 80;
 const LINK_TTL_MS = 15 * 60_000;
 
 async function view(endpoint: string): Promise<AlertsView> {
@@ -33,7 +37,10 @@ async function view(endpoint: string): Promise<AlertsView> {
   const ch = asChannels(c);
   const tick = t as AlertsView["tick"];
   return {
-    watches: asWatches(w).map((x) => ({ ...x, state: states[x.id] ?? null })),
+    watches: asWatches(w).map((x) => ({
+      ...x, state: states[x.id] ?? null,
+      ...(x.coins?.length ? { coinStates: Object.fromEntries(unitsOf(x).map((u) => [u.preset.symbol, states[u.id] ?? null])) } : {}),
+    })),
     devices: ch.push.map((d) => ({ id: d.id, label: d.label, addedAt: d.addedAt, current: !!endpoint && d.endpoint === endpoint })),
     telegram: ch.telegram,
     telegramBot: ch.bot,
@@ -62,8 +69,16 @@ function cleanPreset(raw: unknown): BotPreset {
   return preset;
 }
 
-const sameWatch = (a: AlertWatch, preset: BotPreset, market: AlertMarket) =>
-  a.market === market && a.preset.indicatorId === preset.indicatorId && a.preset.symbol === preset.symbol && a.preset.interval === preset.interval
+/** Pairs to follow together: valid, each once — one pair or none is not a basket */
+function cleanCoins(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const coins = [...new Set(raw.map((c) => str(c, 20).toUpperCase()).filter((c) => /^[A-Z0-9]{5,20}$/.test(c)))];
+  if (coins.length > MAX_WATCH_COINS) throw new Refused(`หนึ่งชุดเฝ้าได้สูงสุด ${MAX_WATCH_COINS} เหรียญ`);
+  return coins.length > 1 ? coins : undefined;
+}
+
+const sameWatch = (a: AlertWatch, preset: BotPreset, market: AlertMarket, coins: string[]) =>
+  a.market === market && a.preset.indicatorId === preset.indicatorId && sameCoins(coinsOf(a), coins) && a.preset.interval === preset.interval
   && JSON.stringify(a.preset.params) === JSON.stringify(preset.params) && JSON.stringify(a.preset.config) === JSON.stringify(preset.config);
 
 async function saveChannels(change: (c: Channels) => Channels): Promise<Channels> {
@@ -86,9 +101,19 @@ async function act(action: string, body: Body, origin: string): Promise<Record<s
       const blocker = watchBlocker({ preset, market });
       if (blocker) throw new Refused(blocker);
       const watches = asWatches((await kvGet([K.watches]))[0]);
-      if (watches.some((x) => sameWatch(x, preset, market))) throw new Refused("กลยุทธ์นี้เฝ้าอยู่แล้ว");
+      const basket = cleanCoins((body.preset as Partial<BotPreset>).coins);
+      if (basket && !basket.includes(preset.symbol)) preset.symbol = basket[0];
+      const coins = basket ?? [preset.symbol];
+      if (watches.some((x) => sameWatch(x, preset, market, coins))) throw new Refused("กลยุทธ์นี้เฝ้าอยู่แล้ว");
       if (watches.length >= MAX_WATCHES) throw new Refused(`เฝ้าได้สูงสุด ${MAX_WATCHES} กลยุทธ์ — ลบรายการที่ไม่ใช้ก่อน`);
-      const watch: AlertWatch = { id: uid(), createdAt: Date.now(), preset, market, paused: false };
+      const others = watches.flatMap(unitsOf);
+      if (others.length + coins.length > MAX_ALL_COINS) throw new Refused(`เฝ้ารวมได้สูงสุด ${MAX_ALL_COINS} เหรียญ ตอนนี้เฝ้าอยู่ ${others.length} เหรียญ ลบรายการที่ไม่ใช้ หรือลดเหรียญในชุดนี้ก่อน`);
+      if (basket) {
+        // A basket multiplies the work: never let one tap use up the free plan (it would stop the whole site)
+        const cpu = estimateQuota([...others.filter((x) => !x.paused).map((x) => x.preset.interval), ...basket.map(() => preset.interval)]).cpuPct;
+        if (cpu > BASKET_CPU_PCT) throw new Refused(`ชุดนี้จะทำให้ใช้โควตาฟรีของ Vercel ราว ${Math.round(cpu)}% เลือกแท่งที่ใหญ่ขึ้น หรือลดจำนวนเหรียญ`);
+      }
+      const watch: AlertWatch = { id: uid(), createdAt: Date.now(), preset, market, paused: false, ...(basket ? { coins: basket } : {}) };
       await kvSet(K.watches, [watch, ...watches]);
       // First evaluation now, so the page shows what the strategy holds (a running round is waited for briefly)
       for (let i = 0; i < 3; i++) {
@@ -100,6 +125,16 @@ async function act(action: string, body: Body, origin: string): Promise<Record<s
     case "watch-remove": {
       const watches = asWatches((await kvGet([K.watches]))[0]);
       await kvSet(K.watches, watches.filter((x) => x.id !== body.id));
+      return {};
+    }
+    case "watch-coin-remove": {
+      // One coin out of a basket (delisted, or not wanted any more); the last one takes the basket with it
+      const watches = asWatches((await kvGet([K.watches]))[0]);
+      await kvSet(K.watches, watches.flatMap((x) => {
+        if (x.id !== body.id || !x.coins) return [x];
+        const coins = x.coins.filter((c) => c !== body.symbol);
+        return coins.length ? [{ ...x, coins, preset: { ...x.preset, symbol: coins.includes(x.preset.symbol) ? x.preset.symbol : coins[0] } }] : [];
+      }));
       return {};
     }
     case "watch-pause": {

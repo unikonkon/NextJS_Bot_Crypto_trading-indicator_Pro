@@ -36,15 +36,17 @@ async function binancePage(params: Record<string, string>): Promise<KlineData[]>
 
 export const fetchLatestServer = (symbol: string, interval: string, total: number) => latestCandles(binancePage, symbol, interval, total);
 
-let btcDaily: { at: number; rows: KlineData[]; asked: number } | null = null;
+let btcDaily: { at: number; rows: Promise<KlineData[]>; asked: number } | null = null;
 /** BTC daily candles, shared by the watches checked in one go (never kept past the end of a UTC day) */
 async function fetchBtcDaily(total: number): Promise<KlineData[]> {
   const now = Date.now();
   const c = btcDaily;
   if (c && c.asked >= total && now - c.at < 30_000 && Math.floor(now / 86_400_000) === Math.floor(c.at / 86_400_000)) return c.rows;
-  const rows = await fetchLatestServer(BTC_FILTER.symbol, BTC_FILTER.interval, total);
-  btcDaily = { at: now, rows, asked: total };
-  return rows;
+  // The request itself is shared: the coins of a basket ask for it at the same moment
+  const mine = { at: now, rows: fetchLatestServer(BTC_FILTER.symbol, BTC_FILTER.interval, total), asked: total };
+  btcDaily = mine;
+  mine.rows.catch(() => { if (btcDaily === mine) btcDaily = null; });
+  return mine.rows;
 }
 
 /** Why a watch cannot be followed (null = OK) */

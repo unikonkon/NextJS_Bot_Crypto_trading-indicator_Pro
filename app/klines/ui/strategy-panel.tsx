@@ -10,7 +10,7 @@ import { engineOf, sourceOf } from "@/lib/engine/registry";
 import { SourceBadge } from "./indicator-picker";
 import { allowed, type BtcStatus } from "./summary";
 import { Switch } from "@/components/ui/switch";
-import { BTC_CAUTION, withExtras } from "@/lib/engine/labels";
+import { BTC_CAUTION, CALM_NOTE, withExtras } from "@/lib/engine/labels";
 import { DIRECTION_PARAM } from "@/lib/engine/indicators/position-machine";
 import { hasDirection } from "../lib/styles";
 import {
@@ -25,6 +25,7 @@ import {
   type StopKind,
   type StopRule,
   type TradeMode,
+  REAL_LONG_HOLD, REAL_SLIPPAGE,
 } from "@/lib/engine/types";
 import { fmtDate, fmtPct, toneClass } from "../lib/format";
 
@@ -441,7 +442,7 @@ export function StrategyPanel(props: Props) {
           />
           <p className="text-[10px] text-muted-foreground">
             {config.sizing === "calm"
-              ? "ยิ่งแท่งแกว่งกว้าง ยิ่งลงเงินน้อย เพื่อให้แต่ละไม้เหวี่ยงใกล้เคียงกัน ผลขาดทุนสูงสุดมักเล็กลง กำไรก็มักเล็กลงด้วย"
+              ? `ยิ่งแท่งแกว่งกว้าง ยิ่งลงเงินน้อย เพื่อให้แต่ละไม้เหวี่ยงใกล้เคียงกัน ${CALM_NOTE}`
               : "ใช้เงินที่มีทั้งหมดทุกไม้ ได้เสียเต็มที่"}
           </p>
         </div>
@@ -454,6 +455,13 @@ export function StrategyPanel(props: Props) {
             <span className="text-[11px] font-medium">Slippage / ฝั่ง (%)</span>
             <NumInput value={config.slippagePct} onChange={(v) => onConfig({ ...config, slippagePct: v })} min={0} max={5} step={0.01} className="h-9 w-full px-2 text-left" />
           </label>
+          <label className="col-span-2 space-y-1">
+            <span className="text-[11px] font-medium">ค่าถือ Long บน Futures / วัน (%)</span>
+            <NumInput value={config.longHoldPct ?? 0} onChange={(v) => onConfig(withExtras(config, { longHoldPct: v }))} min={0} max={1} step={0.01} className="h-9 w-full px-2 text-left" />
+          </label>
+          <p className="col-span-2 text-[10px] leading-snug text-muted-foreground">
+            Slippage = ราคาที่ได้จริงแย่กว่าราคาสัญญาณ เหรียญใหญ่ราว {REAL_SLIPPAGE}% · Spot ไม่มีค่าถือ ใส่ 0 · ค่าถือ Long บน Futures ของจริงเฉลี่ยราว {REAL_LONG_HOLD}% ต่อวัน ส่วน Short เฉลี่ยเกือบศูนย์จึงไม่คิด
+          </p>
         </div>
       </section>
 
@@ -462,7 +470,7 @@ export function StrategyPanel(props: Props) {
           <ArrowCounterClockwise size={14} className="shrink-0 text-muted-foreground" />
           <span className="min-w-0 flex-1">
             <span className="block text-xs font-medium">ใช้ค่าเริ่มต้นใหม่ของแอป</span>
-            <span className="block text-[10px] leading-snug text-muted-foreground">ทะลุกรอบบนแล้วตาม · แท่ง 4 ชม. · ซื้ออย่างเดียว · กรองเทรนด์ใหญ่ · ย้อนหลัง 2 ปี (ย้อนกลับได้)</span>
+            <span className="block text-[10px] leading-snug text-muted-foreground">ทะลุกรอบบนแล้วตาม · แท่ง 4 ชม. · ซื้ออย่างเดียว · กรองเทรนด์ใหญ่ · หักราคาเลื่อน 0.05% · ย้อนหลัง 2 ปี (ย้อนกลับได้)</span>
           </span>
         </button>
       )}

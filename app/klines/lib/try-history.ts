@@ -3,6 +3,7 @@
  * with the setup before it and taken back.
  */
 import { isRuined } from "@/lib/engine/backtest";
+import { withExtras } from "@/lib/engine/labels";
 import type { BacktestConfig, BacktestResult, Bars, Params, Side } from "@/lib/engine/types";
 import type { Interval } from "@/lib/types/kline";
 import type { DataSource } from "./use-kline-data";
@@ -70,8 +71,16 @@ export interface Verdict {
   text: string;
 }
 
+/** The setups trade the same; only what is taken off for costs differs */
+export function onlyCosts(a: ChartSetup, b: ChartSetup): boolean {
+  const free = (s: ChartSetup) => setupKeyOf({ ...s, config: withExtras({ ...s.config, feesPct: 0, slippagePct: 0 }, { longHoldPct: 0 }) });
+  return setupKeyOf(a) !== setupKeyOf(b) && free(a) === free(b);
+}
+
 /** The change in words. "Up" only when it ends in profit: a smaller loss is better, but nothing to celebrate */
 export function compare(a: Snapshot, b: Snapshot): Verdict {
+  // Taking a cost away makes no strategy better
+  if (onlyCosts(a, b)) return { tone: "flat", text: "กลยุทธ์เหมือนเดิม ต่างกันแค่ต้นทุนที่หัก" };
   if (b.ruined) return { tone: "down", text: a.ruined ? "ยังเงินหมดเหมือนเดิม" : "แย่ลง: เงินหมดระหว่างทาง" };
   if (a.ruined) return { tone: b.ret > 0 ? "up" : "flat", text: b.ret > 0 ? "ดีขึ้น: ไม่หมดเงินแล้ว และจบที่กำไร" : "ดีขึ้น แต่ยังไม่กำไร: ไม่หมดเงินแล้ว" };
   const was = a.ret > 0;

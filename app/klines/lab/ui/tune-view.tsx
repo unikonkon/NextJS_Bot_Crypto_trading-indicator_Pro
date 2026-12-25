@@ -8,7 +8,7 @@ import { rowKey, type LabSummary, type ParamStat } from "../lib/results";
 import { refOf } from "../lib/setup";
 import type { LabRun } from "../lib/store";
 import { stopShape, stopText, usesStops } from "../lib/tune";
-import { nameOf } from "./parts";
+import { Caution, nameOf, useLabWords } from "./parts";
 import { PartsNote, SetupChips, type RowActions, type SetupLabel } from "./top-list";
 
 const PAGE = 15;
@@ -44,6 +44,7 @@ function ParamRow({ p, parts }: { p: ParamStat; parts: boolean }) {
  */
 export function TuneView({ run, sum, act, labelOf }: { run: LabRun; sum: LabSummary; act: RowActions; labelOf: SetupLabel }) {
   const [limit, setLimit] = useState(PAGE);
+  const { cautions } = useLabWords();
   const single = run.datasets.length === 1;
   const stopsOf = sum.done.find((d) => d.stops)?.stops ?? [];
   const own = run.plan.stopsOn ? run.strategies.filter((s) => !usesStops(s, run.params[s])) : [];
@@ -59,6 +60,7 @@ export function TuneView({ run, sum, act, labelOf }: { run: LabRun; sum: LabSumm
               ค่าที่ช่องข้างเคียงก็ดีด้วยน่าเชื่อกว่าค่าที่ดีอยู่ช่องเดียว
             </span>
           </p>
+          {cautions && <Caution className="border-b px-3 py-2">{cautions.tune}</Caution>}
           <ul className="divide-y">
             {sum.tune.map((t) => {
               const st = sum.perStrategy.find((x) => x.s === t.s);
@@ -110,6 +112,7 @@ export function TuneView({ run, sum, act, labelOf }: { run: LabRun; sum: LabSumm
               {own.length > 0 && ` · ไม่ได้ลองกับ ${own.slice(0, 3).map(nameOf).join(", ")}${own.length > 3 ? ` +${own.length - 3}` : ""} (ออกเอง)`}
             </span>
           </p>
+          {cautions && <Caution className="border-b px-3 py-2">{cautions.stops}</Caution>}
           <ul className="divide-y">
             {sum.stops.slice(0, limit).map((st, i) => {
               const set = stopsOf[st.x];

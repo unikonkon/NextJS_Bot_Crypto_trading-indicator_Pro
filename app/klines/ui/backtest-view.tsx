@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { CircleNotch, Eye, EyeSlash, TrendDown, TrendUp, Warning } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
 import { toBars } from "@/lib/engine/math";
+import { yearsOf } from "@/lib/engine/backtest";
+import { costText } from "@/lib/engine/labels";
 import { htfTrend, normalizeHtf } from "@/lib/engine/htf";
 import { getIndicator, htfIndicator, htfIndicatorWarmup } from "@/lib/engine/registry";
 import { HTF_LABELS, type PanePlot, type SideStats, type Trade } from "@/lib/engine/types";
@@ -15,6 +17,7 @@ import { EquityChart } from "./equity-chart";
 import PriceChart, { type ChartIndicator } from "./price-chart";
 import { RuinNote, TradeList } from "./results-panel";
 import { TradeNav } from "./trade-nav";
+import { YearTable } from "./year-table";
 
 type State =
   | { status: "loading"; stage: LoadStage | null }
@@ -48,7 +51,7 @@ function SideTile({ long, s }: { long: boolean; s: SideStats }) {
  * the headline numbers, the price chart with every entry / exit, the equity curve and the trade list.
  * It loads the bars and runs the test itself. Give it a `key` (e.g. `setupId(setup)`) so a new setup starts clean.
  */
-export function BacktestView({ setup, actions, load = loadBacktest, priceDigits }: {
+export function BacktestView({ setup, actions, load = loadBacktest, priceDigits, crypto = false }: {
   setup: BacktestSetup;
   /** Buttons for this result (save, open on the chart page…) — `loaded` is null until the test has run */
   actions?: (loaded: LoadedBacktest | null) => React.ReactNode;
@@ -56,6 +59,8 @@ export function BacktestView({ setup, actions, load = loadBacktest, priceDigits 
   load?: typeof loadBacktest;
   /** Decimals of the price scale and legend (left out = the chart's own formatting) */
   priceDigits?: number;
+  /** Also show the result year by year and the costs taken off (the crypto pages) */
+  crypto?: boolean;
 }) {
   const [state, setState] = useState<State>({ status: "loading", stage: null });
   const [showTrades, setShowTrades] = useState(true);
@@ -108,6 +113,8 @@ export function BacktestView({ setup, actions, load = loadBacktest, priceDigits 
     const c0 = data.bars.close[start];
     return data.bars.close.slice(start).map((c) => ((c - c0) / c0) * 100);
   }, [data, start]);
+
+  const years = useMemo(() => (crypto && data && data.bars.length > 1 ? yearsOf(data.bars, data.result, data.bars.time[1] - data.bars.time[0]) : []), [crypto, data]);
 
   const focusNow = focus && data?.result.trades.includes(focus.trade) ? focus : null;
   const pick = (trade: Trade) => {
@@ -184,6 +191,7 @@ export function BacktestView({ setup, actions, load = loadBacktest, priceDigits 
         )}
         {r.btc && <> · ดู BTC ด้วย กันไว้ <b className="text-foreground">{r.btc.blocked.toLocaleString()}</b> สัญญาณ</>}
         {setup.config.sizing === "calm" && " · ลงเงินน้อยลงตอนแกว่งแรง"}
+        {crypto && ` · หักแล้ว: ${costText(setup.config)}`}
       </p>
 
       {/* Price chart with every entry / exit */}
@@ -208,6 +216,8 @@ export function BacktestView({ setup, actions, load = loadBacktest, priceDigits 
           <span><span className="mr-1 inline-block w-3 border-t border-dashed border-current align-middle" />ซื้อแล้วถือ</span>
         </p>
       </div>
+
+      {years.length > 1 && <YearTable rows={years} className="border bg-card p-3" />}
 
       {/* Trades */}
       <div className="space-y-2">

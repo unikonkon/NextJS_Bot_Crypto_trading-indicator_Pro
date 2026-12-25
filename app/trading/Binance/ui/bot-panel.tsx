@@ -462,7 +462,7 @@ function AlertSettings({ bot, alerts }: { bot: Bot; alerts: BotAlerts }) {
       setSettings({ notify: p === "granted" });
     });
   };
-  const serverHref = preset ? `/alerts?preset=${encodeURIComponent(preset.id)}&market=${s.market}` : "/alerts";
+  const serverHref = preset ? `/alerts?preset=${encodeURIComponent(preset.id)}&market=${s.market}${bot.coins.length ? `&coins=${bot.coins.join(",")}` : ""}` : "/alerts";
 
   return (
     <Section title="แจ้งเตือนและการเปิดค้าง" desc="ใช้ได้ขณะเปิดแอปนี้ไว้บนหน้าจอ — อยู่หน้าไหนของแอปก็ได้">
@@ -492,7 +492,7 @@ function AlertSettings({ bot, alerts }: { bot: Bot; alerts: BotAlerts }) {
           <p className="min-w-0 flex-1 basis-48 text-[11px] leading-relaxed text-muted-foreground">
             <b className="text-foreground">ล็อกจอ สลับแอป หรือปิดแอป = บอทหยุด</b> — ให้ server เฝ้าสัญญาณแทน แล้วแจ้งเตือนเข้าเครื่องหรือ Telegram ได้แม้ปิดแอป
           </p>
-          {bot.coins.length > 1 && <p className="basis-full text-[11px] text-amber-600 dark:text-amber-400">การแจ้งเตือนจาก server ตั้งได้ทีละเหรียญ ปุ่มนี้จะตั้งให้ {coinOf(preset!.symbol)} ก่อน เหรียญอื่นต้องเพิ่มเอง</p>}
+          {bot.coins.length > 1 && <p className="basis-full text-[11px] text-muted-foreground">ปุ่มนี้ตั้งให้เฝ้าทั้ง {bot.coins.length} เหรียญในครั้งเดียว เหรียญที่สัญญาณมาพร้อมกันรวมเป็นแจ้งเตือนเดียว</p>}
           <Link href={serverHref} className="inline-flex h-10 shrink-0 items-center gap-1.5 border px-3 text-xs font-medium hover:bg-muted">
             <BellRinging size={13} /> แจ้งเตือนเมื่อปิดแอป <ArrowRight size={12} />
           </Link>

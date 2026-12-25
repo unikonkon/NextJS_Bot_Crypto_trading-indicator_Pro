@@ -2,15 +2,16 @@
  * What the crypto pages start with on a new device — and what "use the new defaults" sets on one that already has
  * settings. The Forex pages keep the engine's own `DEFAULT_CONFIG`.
  */
-import { DEFAULT_CONFIG, type BacktestConfig, type Params } from "@/lib/engine/types";
+import { DEFAULT_CONFIG, REAL_SLIPPAGE, type BacktestConfig, type Params } from "@/lib/engine/types";
 import type { Interval } from "@/lib/types/kline";
 
 const YEAR = 365 * 86_400_000;
 
-/** Buy only (what Spot can do), no new trade against the daily trend, no stop, full money */
+/** Buy only (what Spot can do), no new trade against the daily trend, no stop, full money — and a price a little worse than the signal's, as in real trading */
 export const CRYPTO_CONFIG: BacktestConfig = {
   ...DEFAULT_CONFIG,
   mode: "long",
+  slippagePct: REAL_SLIPPAGE,
   htf: { enabled: true, interval: "1d", indicator: "ema_cross", params: {} },
 };
 export const CRYPTO_STRATEGY = "keltner_breakout";

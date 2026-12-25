@@ -170,6 +170,7 @@ function Detail({ item, isDefault, onView, onOpen, onLab, onDefault, onRemove, o
           {cfg.sizing === "calm" && <Row label="เงินต่อไม้" value="น้อยลงตอนแกว่งแรง" changed />}
           {cfg.btcFilter && <Row label="ดู BTC ด้วย" value={r.btc ? `กันไว้ ${r.btc.blocked.toLocaleString()} สัญญาณ` : "ใช้"} changed />}
           <Row label={forex ? "ต้นทุน (spread คิดเป็น % ต่อข้าง)" : "ค่าธรรมเนียม / Slippage"} value={forex ? `${+cfg.feesPct.toFixed(5)}%` : `${cfg.feesPct}% / ${cfg.slippagePct}%`} />
+          {!!cfg.longHoldPct && <Row label="ค่าถือ Long ต่อวัน (Futures)" value={`${cfg.longHoldPct}%`} changed />}
         </dl>
         <dl>
           <p className="mb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">สถิติเพิ่มเติม</p>
@@ -484,6 +485,7 @@ export default function SavedResultsPage() {
           <BacktestView
             key={setupId(viewSetup)}
             setup={viewSetup}
+            crypto={!isForex(viewing)}
             // A forex result is run again on the forex candles kept on this device (nothing is fetched)
             load={isForex(viewing) ? fxLoadBacktest : undefined}
             priceDigits={isForex(viewing) ? fxPair(viewing.symbol)?.digits : undefined}

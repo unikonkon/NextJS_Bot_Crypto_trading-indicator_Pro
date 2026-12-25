@@ -101,3 +101,25 @@ export function failureMessage(w: AlertWatch, error: string): AlertMessage {
     path: "/alerts",
   };
 }
+
+/** Lines of coins in one notification: a phone shows a few, and a push message may not be larger than 4 KB */
+const MAX_LINES = 8;
+const coinText = (symbol: string) => symbol.replace(/USDT$/, "");
+
+/** Several coins of one basket in the same round: a single notification, a line per coin */
+export function basketMessage(w: AlertWatch, signals: { unit: AlertWatch; event: WatchEvent }[], errors: { unit: AlertWatch; error: string }[]): AlertMessage {
+  const opened = signals.filter((s) => s.event.to).length;
+  const closed = signals.length - opened;
+  const what = [opened ? `เข้า ${opened}` : "", closed ? `ปิด ${closed}` : "", errors.length ? `เฝ้าไม่ได้ ${errors.length}` : ""].filter(Boolean).join(" · ");
+  const lines = [
+    ...signals.map(({ unit, event: e }) => `${coinText(unit.preset.symbol)} ${moveText(e.from, e.to)} ที่ ${fmtPrice(e.price)}${e.closed ? ` ${mark(e.closed.pct)} ${fmtSigned(e.closed.pct)}` : ""}`),
+    ...(errors.length ? [`เฝ้าไม่ได้: ${errors.map((e) => coinText(e.unit.preset.symbol)).join(", ")} (${errors[0].error.slice(0, 120)})`] : []),
+  ];
+  const shown = lines.length > MAX_LINES ? [...lines.slice(0, MAX_LINES - 1), `และอีก ${lines.length - MAX_LINES + 1} เหรียญ ดูในแอป`] : lines;
+  return {
+    title: `${w.preset.interval} · ${what} เหรียญ`,
+    body: [`${watchName(w)} · ${w.market === "spot" ? "Spot" : "Futures"}`, ...shown].join("\n"),
+    tag: `${w.id}-${signals[0]?.event.ev.lastClosedTime ?? "error"}`,
+    path: "/alerts",
+  };
+}

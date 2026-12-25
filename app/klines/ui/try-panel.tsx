@@ -11,9 +11,9 @@ import { Switch } from "@/components/ui/switch";
 import { BTC_WARM_DAYS } from "@/lib/engine/btc";
 import { normalizeHtf } from "@/lib/engine/htf";
 import { directionOf } from "@/lib/engine/indicators/position-machine";
-import { BTC_CAUTION, withExtras } from "@/lib/engine/labels";
+import { BTC_CAUTION, CALM_NOTE, costText, STOP_CAUTION, TUNE_CAUTION, withExtras } from "@/lib/engine/labels";
 import { engineOf, getIndicator, htfApplies, htfIndicator, htfWarmupBars, listIndicators, normalizeParams } from "@/lib/engine/registry";
-import { BTC_FILTER, HTF_LABELS, type BacktestConfig, type BacktestResult, type ExtraSets, type HtfInterval, type IndicatorDef, type Params, type TradeMode } from "@/lib/engine/types";
+import { BTC_FILTER, HTF_LABELS, REAL_LONG_HOLD, REAL_SLIPPAGE, type BacktestConfig, type BacktestResult, type ExtraSets, type HtfInterval, type IndicatorDef, type Params, type TradeMode } from "@/lib/engine/types";
 import { INTERVAL_MINUTES, type Interval, type KlineData } from "@/lib/types/kline";
 import { bigTrades, type BigTrades } from "../lib/big-trades";
 import { coinWins, WINS_PERIOD } from "../lib/coin-wins";
@@ -34,6 +34,12 @@ const HOUR = 3_600_000;
 const TFS: { tf: Interval; label: string }[] = [{ tf: "1h", label: "1 ชม." }, { tf: "4h", label: "4 ชม." }, { tf: "1d", label: "1 วัน" }];
 const MODES: { mode: TradeMode; label: string }[] = [{ mode: "long", label: "ซื้ออย่างเดียว" }, { mode: "short", label: "ชอร์ตอย่างเดียว" }, { mode: "both", label: "ทั้งสองทาง" }];
 const STOPS = [0, 2, 4, 6];
+/** What a result has taken off besides the fee: nothing, the real price, and what a Long on Futures pays to be held */
+const COSTS = [
+  { id: "fee", label: "ค่าธรรมเนียม", slip: 0, hold: 0 },
+  { id: "spot", label: "+ ราคาเลื่อน", slip: REAL_SLIPPAGE, hold: 0 },
+  { id: "futures", label: "+ ถือ Futures", slip: REAL_SLIPPAGE, hold: REAL_LONG_HOLD },
+];
 /** Fewer trades than this say little about a setup */
 const FEW_TRADES = 30;
 
@@ -138,6 +144,10 @@ function Dial({ list, onPick }: { list: Option[]; onPick: (o: Option) => void })
   );
 }
 
+function Note({ children }: { children: React.ReactNode }) {
+  return <p className="text-xs leading-snug text-muted-foreground">{children}</p>;
+}
+
 function Locked({ children }: { children: React.ReactNode }) {
   return <p className="flex gap-1.5 rounded-lg border border-dashed px-3 py-2 text-xs leading-snug text-muted-foreground"><LockSimple size={13} className="mt-px shrink-0" />{children}</p>;
 }
@@ -220,12 +230,13 @@ export function TryPanel(props: Props) {
     const filters = [filter(false, false), filter(true, false), filter(true, true), filter(false, true)];
     const stops = STOPS.map((v) => job(params, { ...config, stopLoss: v ? { kind: "atr", value: v } : { ...config.stopLoss, kind: "none" } }));
     const money = (["full", "calm"] as const).map((sizing) => job(params, withExtras(config, { sizing })));
+    const costs = COSTS.map((c) => job(params, withExtras({ ...config, slippagePct: c.slip }, { longHoldPct: c.hold })));
     const styles = STYLES.map((s) => {
       const d = getIndicator(s.id)!;
       const x = withMode(d, normalizeParams(d, paramsById[s.id]), config, mode);
       return job(x.params, x.config, s.id);
     });
-    return { dial, modes, filters, stops, money, styles };
+    return { dial, modes, filters, stops, money, costs, styles };
   }, [def, params, config, style, trend, mode, paramsById]);
 
   // ─── Candles the filter buttons need and the chart does not have ──
@@ -255,7 +266,7 @@ export function TryPanel(props: Props) {
   }, [sets, tfMinutes]);
 
   // Nearest things first: the dial and the trade settings, then the other styles
-  const jobs = useMemo(() => [...setups.dial, ...(own ? [] : setups.stops), ...setups.filters, ...setups.modes, ...setups.money, ...setups.styles], [setups, own]);
+  const jobs = useMemo(() => [...setups.dial, ...(own ? [] : setups.stops), ...setups.filters, ...setups.modes, ...setups.money, ...setups.costs, ...setups.styles], [setups, own]);
   const previews = usePreviews({ klines, sets, evalBars, token: `${dataId}|${klines.length}|${evalBars ?? ""}`, jobs, ready, enabled: enabled && !running });
   const current = useMemo(() => (result && !running ? toPreview(result, undefined) : null), [result, running]);
   const currentKey = previewKey({ indicatorId: def.id, params, config });
@@ -294,6 +305,9 @@ export function TryPanel(props: Props) {
   const stopNow = config.stopLoss.kind === "none" || !(config.stopLoss.value > 0) ? 0 : config.stopLoss.kind === "atr" ? STOPS.indexOf(config.stopLoss.value) : -1;
   const stops = setups.stops.map((j, i) => option(j, String(STOPS[i]), STOPS[i] ? `${STOPS[i]} เท่า` : "ไม่ตั้ง", i === stopNow));
   const money = setups.money.map((j, i) => option(j, i ? "calm" : "full", i ? "น้อยลงตอนแกว่งแรง" : "เต็มจำนวน", (config.sizing === "calm") === !!i));
+  // A Short pays nothing to be held (it even gets a little on average), so that choice would change nothing
+  const costNow = COSTS.findIndex((c) => c.slip === config.slippagePct && c.hold === (config.longHoldPct ?? 0));
+  const costs = setups.costs.map((j, i) => option(j, COSTS[i].id, COSTS[i].label, i === costNow)).filter((_, i) => i !== 2 || mode !== "short" || costNow === 2);
   const tfs: Option[] = tfJobs.map((j, i) => {
     const active = j.interval === interval;
     return {
@@ -381,6 +395,7 @@ export function TryPanel(props: Props) {
           <Row title={style.knob} hint={step === null ? "ตั้งเองไว้" : style.words[step]}>
             <Dial list={dial} onPick={pick} />
             <p className="flex justify-between gap-6 text-xs leading-snug text-muted-foreground"><span>◂ {style.low}</span><span className="text-right">{style.high} ▸</span></p>
+            <Note>{TUNE_CAUTION}</Note>
           </Row>
         ) : (
           <Locked>
@@ -400,17 +415,24 @@ export function TryPanel(props: Props) {
         </Row>
 
         <Row title="จุดตัดขาดทุน" hint={own ? undefined : stopNow < 0 ? `ตั้งเองไว้ ${config.stopLoss.value}${config.stopLoss.kind === "pct" ? "%" : " เท่าของระยะแกว่ง"}` : "เท่าของระยะแกว่ง (ATR)"}>
-          {own ? <Locked>สไตล์นี้มีจุดขายของตัวเองอยู่แล้ว</Locked> : <Options list={stops} onPick={pick} className="grid-cols-4" />}
+          {own ? <Locked>สไตล์นี้มีจุดขายของตัวเองอยู่แล้ว</Locked> : <><Options list={stops} onPick={pick} className="grid-cols-4" /><Note>{STOP_CAUTION}</Note></>}
         </Row>
 
-        <Row title="เงินต่อไม้"><Options list={money} onPick={pick} className="grid-cols-2" /></Row>
+        <Row title="เงินต่อไม้"><Options list={money} onPick={pick} className="grid-cols-2" /><Note>น้อยลงตอนแกว่งแรง: {CALM_NOTE}</Note></Row>
+
+        <Row title="หักต้นทุน" hint={costText(config)}>
+          <Options list={costs} onPick={pick} className={costs.length > 2 ? "grid-cols-3" : "grid-cols-2"} />
+          {config.slippagePct === 0
+            ? <p className="flex gap-1.5 text-xs leading-snug text-warn"><Warning size={14} className="mt-px shrink-0" /><span>ผลนี้ยังดีกว่าเงินจริง เพราะซื้อขายจริงมักได้ราคาแย่กว่าราคาสัญญาณราว {REAL_SLIPPAGE}% ต่อข้างกับเหรียญใหญ่ เหรียญเล็กมากกว่านี้</span></p>
+            : <Note>ถือ Futures: Long จ่ายเฉลี่ยราว {REAL_LONG_HOLD}% ต่อวัน (5 ปี 20 เหรียญ) Spot ไม่ต้องจ่าย ส่วน Short เฉลี่ยเกือบศูนย์ บางช่วงได้รับ บางช่วงจ่าย จึงไม่คิดให้</Note>}
+        </Row>
 
         <div className="flex items-center gap-3 border-t pt-3">
           <span className="min-w-0 flex-1 text-xs leading-snug text-muted-foreground">แถบเทาใต้กราฟ: ช่วงที่ค่าก่อนปรับถืออยู่</span>
           <Switch checked={props.showBefore} onChange={props.onShowBefore} aria-label="แสดงแถบเทียบก่อนปรับใต้กราฟ" />
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          ผลย้อนหลัง {fmtDays(days)} หลังหักค่าธรรมเนียม ไม่ได้บอกอนาคต ค่าที่ปุ่มข้างๆ ก็ดีใกล้กัน มักเชื่อได้มากกว่าค่าที่ดีอยู่ปุ่มเดียว
+          ผลย้อนหลัง {fmtDays(days)} หลังหักต้นทุนข้างบน ไม่ได้บอกอนาคต ค่าที่ปุ่มข้างๆ ก็ดีใกล้กัน มักเชื่อได้มากกว่าค่าที่ดีอยู่ปุ่มเดียว
         </p>
       </div>
 

@@ -3,10 +3,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { CaretDown, ChartLine, Funnel, Info, Robot, Warning } from "@phosphor-icons/react";
 import { Segmented } from "@/components/ui/segmented";
+import { byYear } from "@/lib/engine/backtest";
 import { BTC_CAUTION, extrasText } from "@/lib/engine/labels";
 import { cn } from "@/lib/utils";
 import { fmtDate, fmtPct, toneClass } from "../../lib/format";
 import { EquityChart, Sparkline } from "../../ui/equity-chart";
+import { YearTable } from "../../ui/year-table";
 import { potTfs, sumPots, type PotCurves, type PotStat } from "../lib/pot";
 import type { RowRef } from "../lib/setup";
 import { getPot, type LabRun } from "../lib/store";
@@ -137,6 +139,7 @@ export function PotView({ run, done, onOpen, onBot }: {
                       <span className="flex gap-3"><span><span className="mr-1 inline-block h-0.5 w-3 bg-up align-middle" />เงินทั้งก้อน</span><span><span className="mr-1 inline-block w-3 border-t border-dashed border-current align-middle" />ซื้อแล้วถือ</span></span>
                       <span>{fmtDate(run.window!.end, true).split(",")[0]}</span>
                     </p>
+                    <YearTable rows={yearsOfPot(run, p.curve, result.hold.curve)} />
                     <p className="text-xs leading-relaxed">
                       เทรด{w.unit}เดียวด้วยวิธีนี้ จบที่ <b className={toneClass(p.coins[p.coins.length - 1].ret)}>{of100(p.coins[p.coins.length - 1].ret)}</b> ({w.symbol(p.coins[p.coins.length - 1].symbol)}) ถึง <b className={toneClass(p.coins[0].ret)}>{of100(p.coins[0].ret)}</b> ({w.symbol(p.coins[0].symbol)}) แล้วแต่เลือกถูกตัวไหม
                       และร่วงหนักสุดเฉลี่ย −{p.aloneDd.toFixed(0)}% พอแบ่งเงินแล้วทั้งก้อนร่วงหนักสุด −{p.dd.toFixed(0)}%
@@ -177,6 +180,15 @@ export function PotView({ run, done, onOpen, onBot }: {
       </p>
     </section>
   );
+}
+
+/** The pot cut into calendar years: point 0 of the curves is the start, the rest are the grid times */
+function yearsOfPot(run: LabRun, curve: number[], hold: number[]) {
+  const g = run.pot;
+  if (!g || g === "big" || !run.window) return [];
+  const end = run.window.end;
+  const time = curve.slice(1).map((_, k) => Math.min(end, g.start + (k + 1) * g.step));
+  return byYear(time, curve.slice(1), hold.slice(1), g.start);
 }
 
 /** A short version of the curve for the row */

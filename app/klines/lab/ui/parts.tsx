@@ -1,8 +1,9 @@
 "use client";
 
 import { createContext, useContext } from "react";
-import { CaretDown } from "@phosphor-icons/react";
+import { CaretDown, Warning } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
+import { STOP_CAUTION, TUNE_CAUTION } from "@/lib/engine/labels";
 import { getIndicator } from "@/lib/engine/registry";
 import { HTF_LABELS, type HtfInterval } from "@/lib/engine/types";
 import { fmtPct } from "../../lib/format";
@@ -23,8 +24,10 @@ export interface LabWords {
   unit: string;
   /** How a dataset's symbol is shown: BTCUSDT → BTC */
   symbol: (symbol: string) => string;
+  /** What our own tests said about tuning and about stops — measured on coins, so another market leaves it out */
+  cautions?: { tune: string; stops: string };
 }
-const CRYPTO_WORDS: LabWords = { unit: "เหรียญ", symbol: (s) => s.replace(/USDT$/, "") };
+const CRYPTO_WORDS: LabWords = { unit: "เหรียญ", symbol: (s) => s.replace(/USDT$/, ""), cautions: { tune: TUNE_CAUTION, stops: STOP_CAUTION } };
 const WordsContext = createContext<LabWords>(CRYPTO_WORDS);
 /** Wrap the result views to change those words (without it they are the crypto lab's) */
 export const LabWordsProvider = WordsContext.Provider;
@@ -46,6 +49,11 @@ export function Chip({ on, onClick, children, dashed, disabled, title }: {
       {children}
     </button>
   );
+}
+
+/** A plain warning next to the settings it is about */
+export function Caution({ children, className }: { children: React.ReactNode; className?: string }) {
+  return <p className={cn("flex gap-1.5 text-[11px] leading-snug text-warn", className)}><Warning size={13} className="mt-px shrink-0" /><span>{children}</span></p>;
 }
 
 /** One numbered step of the plan: its summary is always visible, the controls open below */

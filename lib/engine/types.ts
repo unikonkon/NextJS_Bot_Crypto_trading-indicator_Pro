@@ -287,7 +287,14 @@ export interface BacktestConfig {
   sizing?: Sizing;
   /** Crypto only: Long entries while BTC is above its 200-day average, Short entries while it is below — missing = off */
   btcFilter?: boolean;
+  /** Crypto only, Futures: what a Long pays per day it is held (funding), % of its size — missing = nothing (Spot) */
+  longHoldPct?: number;
 }
+
+/** Between the price of a signal and the price really paid, % per side: large coins on an ordinary day */
+export const REAL_SLIPPAGE = 0.05;
+/** Funding a Long paid per day on average, %: the styles' own trades on 20 coins, 5 years to Dec 2026 (Shorts: about zero) */
+export const REAL_LONG_HOLD = 0.02;
 
 export const DEFAULT_CONFIG: BacktestConfig = {
   mode: "both",

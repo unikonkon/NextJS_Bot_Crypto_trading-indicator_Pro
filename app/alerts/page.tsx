@@ -10,7 +10,8 @@ import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PRESETS_KEY, botPresetId, loadPresets, removePreset, type BotPreset } from "@/lib/trading/presets";
-import type { AlertMarket, AlertsView, Delivery, ServerStatus } from "@/lib/alerts/types";
+import { MAX_WATCH_COINS, type AlertMarket, type AlertsView, type Delivery, type ServerStatus } from "@/lib/alerts/types";
+import { unitViews, type UnitView } from "@/lib/alerts/units";
 import { Notice, Section } from "@/app/trading/Binance/ui/parts";
 import {
   AlertsError, alertsCall, deviceLabel, fetchStatus, pushSupport, readKey, subscribePush, unsubscribePush, writeKey, type PushSupport,
@@ -38,6 +39,8 @@ interface Boot {
   /** Opened as /alerts?preset=<id>&market=<spot|futures> from the backtest page or the bot */
   wantPreset: string | null;
   wantMarket: AlertMarket;
+  /** Coins the bot trades with it, when they are not the preset's own (…&coins=BTCUSDT,ETHUSDT) */
+  wantCoins: string[];
 }
 
 function Unlock({ busy, error, onSubmit }: { busy: boolean; error: string | null; onSubmit: (password: string) => void }) {
@@ -103,6 +106,7 @@ export default function AlertsPage() {
       setBoot({
         status, statusError, origin: window.location.origin, support: pushSupport(),
         wantPreset: q.get("preset"), wantMarket: q.get("market") === "futures" ? "futures" : "spot",
+        wantCoins: (q.get("coins") ?? "").split(",").filter((c) => /^[A-Z0-9]{5,20}$/.test(c)).slice(0, MAX_WATCH_COINS),
       });
       setPresets(loadPresets());
       setBotPreset(botPresetId());
@@ -172,10 +176,11 @@ export default function AlertsPage() {
     };
   }, [ready, refresh]);
 
+  /** Every followed coin on its own — a basket opened up */
+  const units = useMemo(() => view?.watches.flatMap(unitViews) ?? [], [view]);
+
   // …and right after the next candle of a watch has closed and the server has looked at it
-  const nextClose = view
-    ? view.watches.reduce((min, w) => (!w.paused && w.state?.primed ? Math.min(min, w.state.nextBarAt) : min), Infinity)
-    : Infinity;
+  const nextClose = units.reduce((min, w) => (!w.paused && w.state?.primed ? Math.min(min, w.state.nextBarAt) : min), Infinity);
   useEffect(() => {
     if (!ready || !Number.isFinite(nextClose)) return;
     const t = setTimeout(refresh, Math.max(1500, nextClose + AFTER_CLOSE_MS - Date.now()));
@@ -197,17 +202,22 @@ export default function AlertsPage() {
 
   // ─── Latest prices of what the watched strategies hold (for "how is this position doing") ───
   const priceKeys = useMemo(
-    () => (view ? view.watches.filter((w) => !w.paused && w.state?.primed && w.state.target).map((w) => priceKey(w.market, w.preset.symbol)) : []),
-    [view],
+    () => units.filter((w) => !w.paused && w.state?.primed && w.state.target).map((w) => priceKey(w.market, w.preset.symbol)),
+    [units],
   );
   const prices = useLivePrices(priceKeys);
   /** Live price when there is one, else the last close the server evaluated */
   const priceOf = useCallback(
-    (w: AlertsView["watches"][number]) => prices[priceKey(w.market, w.preset.symbol)] ?? w.state?.lastClose ?? null,
+    (w: UnitView) => prices[priceKey(w.market, w.preset.symbol)] ?? w.state?.lastClose ?? null,
     [prices],
   );
 
   const status = boot?.status ?? null;
+  // The history pairs entries with exits per coin
+  const unitView = useMemo(() => (view ? { ...view, watches: units } : null), [view, units]);
+  // Opened from the bot: the strategy with the coins the bot trades, not the ones it was tested on
+  const shown = useMemo(() => presets.map((p) => (boot?.wantCoins.length && p.id === boot.wantPreset
+    ? { ...p, symbol: boot.wantCoins[0], coins: boot.wantCoins.length > 1 ? boot.wantCoins : undefined } : p)), [presets, boot]);
 
   const channelActions: ChannelActions = {
     // The permission prompt must start inside the tap itself (iOS), so nothing is awaited before it
@@ -245,7 +255,7 @@ export default function AlertsPage() {
       <PageHeader
         className="max-w-3xl"
         title="แจ้งเตือนสัญญาณ"
-        sub={view ? `server เฝ้าอยู่ ${view.watches.length} กลยุทธ์ · แจ้งแม้ปิดแอป` : "server เฝ้ากลยุทธ์แล้วแจ้งเข้าเครื่อง / Telegram"}
+        sub={view ? `server เฝ้าอยู่ ${view.watches.length} กลยุทธ์${units.length > view.watches.length ? ` ${units.length} เหรียญ` : ""} · แจ้งแม้ปิดแอป` : "server เฝ้ากลยุทธ์แล้วแจ้งเข้าเครื่อง / Telegram"}
       />
 
       <main className="mx-auto max-w-3xl space-y-4 px-3 py-4 lg:px-4">
@@ -272,12 +282,13 @@ export default function AlertsPage() {
                 <SchedulerStrip tick={view.tick} now={now} busy={busy === "check"} onCheck={() => void run("check", "check-now")} />
                 <ChannelsSection status={status} view={view} support={boot.support} permission={permission} busy={busy}
                   tgLink={tgLink} testResult={testResult} act={channelActions} />
-                <WatchesSection view={view} presets={presets} botPreset={botPreset} now={now} busy={busy} initialMarket={boot.wantMarket} highlight={boot.wantPreset}
+                <WatchesSection view={view} presets={shown} botPreset={botPreset} now={now} busy={busy} initialMarket={boot.wantMarket} highlight={boot.wantPreset}
                   onAdd={(p, market) => void run(`add:${p.id}`, "watch-add", { preset: p, market })}
                   onDeletePreset={(id) => setPresets(removePreset(id))}
                   onPause={(id, paused) => void run(`pause:${id}`, "watch-pause", { id, paused })}
-                  onRemove={(id) => void run(`rm:${id}`, "watch-remove", { id })} priceOf={priceOf} />
-                <HistorySection view={view} priceOf={priceOf} now={now} />
+                  onRemove={(id) => void run(`rm:${id}`, "watch-remove", { id })}
+                  onRemoveCoin={(id, symbol) => void run(`coin:${id}`, "watch-coin-remove", { id, symbol })} priceOf={priceOf} />
+                <HistorySection view={unitView!} priceOf={priceOf} now={now} />
               </>
             )}
 

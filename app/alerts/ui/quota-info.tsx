@@ -4,6 +4,7 @@ import { Gauge } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
 import { cpuPctOf, estimateQuota } from "@/lib/alerts/quota";
 import type { AlertsView } from "@/lib/alerts/types";
+import { unitViews } from "@/lib/alerts/units";
 
 /** From here on the page warns */
 const NEAR_FULL_PCT = 70;
@@ -24,7 +25,9 @@ function Row({ label, pct, limit }: { label: string; pct: number; limit: string 
 /** How much of the free plans (Vercel, Upstash, cron-job.org) the watched strategies use */
 export function QuotaInfo({ watches }: { watches: AlertsView["watches"] }) {
   const active = watches.filter((w) => !w.paused);
-  const q = estimateQuota(active.map((w) => w.preset.interval));
+  // Every coin of a basket is evaluated on its own
+  const units = active.flatMap(unitViews);
+  const q = estimateQuota(units.map((w) => w.preset.interval));
   const top = Math.max(q.cpuPct, q.commandsPct, q.invocationsPct);
   return (
     <details className="group border bg-card">
@@ -38,7 +41,7 @@ export function QuotaInfo({ watches }: { watches: AlertsView["watches"] }) {
 
       <div className="space-y-2 border-t px-4 py-3 text-[11px] leading-relaxed text-muted-foreground">
         <p>
-          ประมาณจาก timeframe ของ {active.length} กลยุทธ์ที่เฝ้าอยู่ ต่อ 30 วัน · ตัวเลขจริงดูที่ Vercel → Usage และคอนโซล Upstash
+          ประมาณจาก timeframe ของ {active.length} กลยุทธ์ {units.length} เหรียญที่เฝ้าอยู่ ต่อ 30 วัน · ตัวเลขจริงดูที่ Vercel → Usage และคอนโซล Upstash
         </p>
         <ul className="divide-y border">
           <Row label="Vercel · Active CPU" pct={q.cpuPct} limit="ฟรี 4 ชม. · นับ 30 วันล่าสุด" />
@@ -52,7 +55,7 @@ export function QuotaInfo({ watches }: { watches: AlertsView["watches"] }) {
 
       <ul className="list-disc space-y-1 border-t py-3 pl-8 pr-4 text-[11px] leading-relaxed text-muted-foreground">
         <li>
-          โควตาขึ้นกับ <b className="text-foreground">timeframe ของกลยุทธ์</b> ไม่ใช่การเรียกทุกนาที — Active CPU ต่อหนึ่งกลยุทธ์:
+          โควตาขึ้นกับ <b className="text-foreground">timeframe ของกลยุทธ์</b> ไม่ใช่การเรียกทุกนาที — Active CPU ต่อหนึ่งกลยุทธ์หนึ่งเหรียญ:
           {" "}1m {pctText(cpuPctOf("1m"))} · 3m {pctText(cpuPctOf("3m"))} · 5m {pctText(cpuPctOf("5m"))} · 15m {pctText(cpuPctOf("15m"))} · 1h ขึ้นไป{pctText(cpuPctOf("1h"))}
         </li>
         <li>Vercel นับย้อนหลัง 30 วันแบบเลื่อนทุกวัน ไม่ได้เริ่มนับใหม่ต้นเดือน — เฝ้าชุดเดิม ตัวเลขจะคงที่ ไม่สะสม</li>

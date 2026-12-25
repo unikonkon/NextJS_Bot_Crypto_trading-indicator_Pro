@@ -2,8 +2,9 @@
 import { directionOf } from "@/lib/engine/indicators/position-machine";
 import { normalizeHtf } from "@/lib/engine/htf";
 import { engineOf, getIndicator, htfApplies, htfIndicator, normalizeParams } from "@/lib/engine/registry";
-import { DEFAULT_CONFIG, type BacktestConfig, type Params } from "@/lib/engine/types";
+import { DEFAULT_CONFIG, REAL_LONG_HOLD, REAL_SLIPPAGE, type BacktestConfig, type Params } from "@/lib/engine/types";
 import { INTERVAL_MINUTES, type Interval } from "@/lib/types/kline";
+import { WINS_HOLD, WINS_SLIP } from "./coin-wins-cost";
 import { WINS_DATA } from "./coin-wins-data";
 import { hasDirection, styleOf, withMode } from "./styles";
 
@@ -13,21 +14,32 @@ export const WINS_PERIOD = "5 ปี ถึง ธ.ค. 2026";
 
 const MODES = ["long", "short", "both"] as const;
 const STOPS = [0, 2, 4, 6];
+
+/** The table worked out with these costs, or null when there is none */
+function tableFor(c: BacktestConfig, mode: BacktestConfig["mode"]): Record<string, Record<string, string>> | null {
+  if (c.feesPct !== DEFAULT_CONFIG.feesPct) return null;
+  // Shorts pay no holding cost, so it changes nothing for them
+  const hold = mode === "short" ? 0 : c.longHoldPct ?? 0;
+  if (c.slippagePct === 0) return hold === 0 ? WINS_DATA : null;
+  if (c.slippagePct !== REAL_SLIPPAGE) return null;
+  return hold === 0 ? WINS_SLIP : hold === REAL_LONG_HOLD ? WINS_HOLD : null;
+}
+
 const same = (a: Params, b: Params) => Object.keys(a).every((k) => a[k] === b[k]);
 
 /** Coins out of 20 that ended with a profit under this setup, or null when it is not one that was worked out */
 export function coinWins(indicatorId: string, given: Params, config: BacktestConfig, interval: Interval): number | null {
   const style = styleOf(indicatorId);
   const def = getIndicator(indicatorId);
-  const table = WINS_DATA[indicatorId]?.[interval];
-  if (!style || !def || !table) return null;
+  if (!style || !def) return null;
   const params = normalizeParams(def, given);
   const own = engineOf(def, params).kind === "exposure";
   const mode = hasDirection(def) ? directionOf(params) : config.mode;
   const dial = style.dial.findIndex((d) => same(normalizeParams(def, withMode(def, normalizeParams(def, d), config, mode).params), params));
   if (dial < 0) return null;
 
-  if (config.feesPct !== DEFAULT_CONFIG.feesPct || config.slippagePct !== 0) return null;
+  const table = tableFor(config, mode)?.[indicatorId]?.[interval];
+  if (!table) return null;
   let stop = 0;
   // A style that sells by its own rules does not use these
   if (!own) {

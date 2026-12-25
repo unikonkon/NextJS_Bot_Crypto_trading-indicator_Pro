@@ -11,9 +11,12 @@ import type { BotPreset } from "@/lib/trading/presets";
 export type AlertMarket = "spot" | "futures";
 
 export const MAX_WATCHES = 10;
+/** Coins in one basket, and in all watches together (each coin is evaluated on its own) */
+export const MAX_WATCH_COINS = 20;
+export const MAX_ALL_COINS = 40;
 export const MAX_DEVICES = 10;
 /** Enough to follow each watched strategy over several trades (the page filters the list by strategy) */
-export const MAX_LOG = 100;
+export const MAX_LOG = 200;
 
 /** One strategy the server follows */
 export interface AlertWatch {
@@ -22,6 +25,8 @@ export interface AlertWatch {
   preset: BotPreset;
   market: AlertMarket;
   paused: boolean;
+  /** Pairs followed together as one basket with the same setup (missing = `preset.symbol` only) — see lib/alerts/units */
+  coins?: string[];
 }
 
 /** What the server knows about a watch after its last evaluation */
@@ -148,7 +153,8 @@ export interface ServerStatus {
 
 /** Everything the /alerts page shows — POST /api/alerts { action: "view" } */
 export interface AlertsView {
-  watches: (AlertWatch & { state: WatchState | null })[];
+  /** `state` belongs to a single watch; a basket has one per pair in `coinStates` */
+  watches: (AlertWatch & { state: WatchState | null; coinStates?: Record<string, WatchState | null> })[];
   devices: { id: string; label: string; addedAt: number; current: boolean }[];
   telegram: TelegramChat[];
   telegramBot: string | null;

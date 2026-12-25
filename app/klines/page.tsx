@@ -11,6 +11,7 @@ import { toBars } from "@/lib/engine/math";
 import { detectTfMinutes, getIndicator, htfApplies, htfIndicator, htfIndicatorWarmup, htfWarmupBars, listIndicators, normalizeParams, warmupOf } from "@/lib/engine/registry";
 import { HTF_CHOICES, htfTrend, normalizeHtf } from "@/lib/engine/htf";
 import { getPool, AbortedError } from "@/lib/engine/worker/pool";
+import { costText } from "@/lib/engine/labels";
 import { BTC_FILTER, DEFAULT_CONFIG, HTF_LABELS, type BacktestConfig, type BacktestResult, type Bars, type ExtraSets, type HtfInterval, type Trade, type TradeMode, type PanePlot, type Params } from "@/lib/engine/types";
 import { BTC_WARM_DAYS, btcGate } from "@/lib/engine/btc";
 import { useKlineData } from "./lib/use-kline-data";
@@ -902,7 +903,7 @@ export default function KlinesPage() {
           </div>
 
           <section ref={resultsRef} className="scroll-mt-20">
-            <ResultsPanel result={result} def={def} mode={config.mode} bars={bars} running={running} onPickTrade={pickTrade} picked={focusNow?.trade ?? null} />
+            <ResultsPanel result={result} def={def} mode={config.mode} bars={bars} running={running} onPickTrade={pickTrade} picked={focusNow?.trade ?? null} yearly costs={costText(config)} />
           </section>
         </div>
 
