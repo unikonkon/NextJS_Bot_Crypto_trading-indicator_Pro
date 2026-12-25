@@ -24,7 +24,7 @@ import { MAX_STORED_BARS } from "./lib/kline-store";
 import { useHtfSets, type HtfWant } from "./lib/use-htf-data";
 import { useLocalState } from "./lib/use-local-state";
 import { useMediaQuery } from "./lib/use-media";
-import { IntervalBar, TopBar } from "./ui/top-bar";
+import { IntervalBar, isOtherInterval, TopBar } from "./ui/top-bar";
 import { SignalBanner, StatsStrip, type BtcStatus } from "./ui/summary";
 import { DataSheet } from "./ui/data-sheet";
 import PriceChart, { type ChartIndicator } from "./ui/price-chart";
@@ -61,6 +61,8 @@ export default function KlinesPage() {
   useEffect(prepareDefaults, []);
   const [symbol, setSymbol] = useLocalState("klines.symbol", "BTCUSDT");
   const [interval, setInterval] = useLocalState<Interval>("klines.interval", CRYPTO_INTERVAL);
+  /** Last timeframe picked from "others": stays on the timeframe bar as a button */
+  const [otherInterval, setOtherInterval] = useLocalState<Interval | null>("klines.otherInterval", null);
   const [limit, setLimit] = useLocalState("klines.limit", 1000);
   /** A quick range up to the present ("1 year"…) chosen instead of the latest N bars: from this time on (null = latest N) */
   const [rangeFrom, setRangeFrom] = useLocalState<number | null>("klines.rangeFrom", null);
@@ -425,8 +427,11 @@ export default function KlinesPage() {
     const next = filterForTimeframe(normalizeHtf(config.htf), htfBack, INTERVAL_MINUTES[tf]);
     setHtfBack(next.back);
     if (next.htf.interval !== config.htf.interval) setConfig((c) => ({ ...c, htf: next.htf }));
+    // Also the one being left: it may have come from a saved setup, not from the list
+    if (isOtherInterval(tf)) setOtherInterval(tf);
+    else if (isOtherInterval(interval)) setOtherInterval(interval);
     setInterval(tf);
-  }, [config.htf, htfBack, setHtfBack, setConfig, setInterval]);
+  }, [config.htf, htfBack, interval, setHtfBack, setConfig, setInterval, setOtherInterval]);
 
   /** `source`: the bars to show it on, when they are not the ones on screen */
   const applyChange = useCallback((c: TryChange) => {
@@ -720,6 +725,7 @@ export default function KlinesPage() {
       <TopBar
         symbol={symbol}
         interval={interval}
+        otherInterval={otherInterval}
         onInterval={changeInterval}
         lastClose={lastClose}
         changePct={changePct}
@@ -752,7 +758,7 @@ export default function KlinesPage() {
         {/* ═══ Chart + results — one column, read top to bottom ═══ */}
         <div className="min-w-0 space-y-3">
           {/* Phones: the timeframes are the first row of the page (the header carries them from `lg` up) */}
-          <IntervalBar interval={interval} onInterval={changeInterval} className="lg:hidden" />
+          <IntervalBar interval={interval} otherInterval={otherInterval} onInterval={changeInterval} className="lg:hidden" />
 
           <SignalBanner result={result} busy={busyText} error={data.loading ? null : runError} live={liveData} name={shownName} filter={htfStatus} btc={btcStatus} formingUntil={formingUntil} trades={tradeMode} />
 
