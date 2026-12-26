@@ -41,6 +41,17 @@ export function fmtDays(ms: number): string {
   return d >= 360 ? `${(d / 365).toFixed(d % 365 < 5 || d % 365 > 360 ? 0 : 1)} ปี` : `${d} วัน`;
 }
 
+/** The same in the unit that reads easiest: "17 ชั่วโมง", "9 วัน", "6 สัปดาห์", "8 เดือน", "2 ปี 3 เดือน" */
+export function fmtSpan(ms: number): string {
+  const d = ms / 86_400_000;
+  if (d < 2) return `${Math.max(1, Math.round(ms / 3_600_000))} ชั่วโมง`;
+  if (d < 14) return `${Math.round(d)} วัน`;
+  if (d < 60) return `${Math.round(d / 7)} สัปดาห์`;
+  const months = Math.round(d / 30.4375);
+  if (months < 12) return `${months} เดือน`;
+  return `${Math.floor(months / 12)} ปี${months % 12 ? ` ${months % 12} เดือน` : ""}`;
+}
+
 /** Storage size: "850 KB", "4.1 MB", "119.6 GB" */
 export function fmtBytes(n: number): string {
   if (n >= 1e9) return `${(n / 1e9).toFixed(n >= 1e11 ? 0 : 1)} GB`;

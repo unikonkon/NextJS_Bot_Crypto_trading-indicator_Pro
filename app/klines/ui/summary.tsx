@@ -4,8 +4,8 @@ import { CaretRight, CircleNotch, Clock, CurrencyBtc, Funnel, HourglassMedium, T
 import { cn } from "@/lib/utils";
 import { isRuined } from "@/lib/engine/backtest";
 import type { Ahead } from "@/lib/engine/ahead";
-import type { BacktestResult, TradeMode } from "@/lib/engine/types";
-import { fmtDate, fmtDay, fmtPct, fmtPrice, toneClass } from "../lib/format";
+import type { BacktestResult, Bars, TradeMode } from "@/lib/engine/types";
+import { fmtDate, fmtDay, fmtPct, fmtPrice, fmtSpan, toneClass } from "../lib/format";
 import { AheadRows } from "./ahead-rows";
 import type { HtfStatus } from "./strategy-panel";
 
@@ -163,9 +163,29 @@ export function SignalBanner({ result, busy, error, live, name, filter, btc, for
   );
 }
 
-/** The backtest in four numbers (five from `sm` up) — tap for the full results */
-export function StatsStrip({ result, dim, onClick, className }: {
+/** The stretch of candles the numbers come from, warm-up left out. The candle in progress counts up to when it was loaded */
+function Period({ bars, startIndex, asOf }: { bars: Bars; startIndex: number; asOf: number | null }) {
+  const from = bars.time[startIndex];
+  const last = bars.klines[bars.length - 1];
+  if (from === undefined || !last) return null;
+  const to = Math.max(last.openTime, Math.min(last.closeTime, asOf ?? Infinity));
+  // A few days of small candles: the day alone would say little
+  const at = to - from < 3 * 86_400_000 ? fmtDate : fmtDay;
+  return (
+    <span className="mb-2 flex flex-wrap items-baseline gap-x-2 text-xs">
+      <span>ทดสอบย้อนหลัง <b>{fmtSpan(to - from)}</b></span>
+      <span className="text-[11px] tabular-nums text-muted-foreground">{at(from)} → {at(to)}</span>
+    </span>
+  );
+}
+
+/** How long a period was tested, then the backtest in four numbers (five from `sm` up) — tap for the full results */
+export function StatsStrip({ result, bars, asOf, dim, onClick, className }: {
   result: BacktestResult | null;
+  /** The candles `result` was computed on */
+  bars: Bars;
+  /** When they were loaded (ms) */
+  asOf: number | null;
   /** A new run is in progress — the numbers are from the last one */
   dim?: boolean;
   onClick: () => void;
@@ -183,13 +203,16 @@ export function StatsStrip({ result, dim, onClick, className }: {
   return (
     <button type="button" onClick={onClick} disabled={!r} aria-label="ดูผลทดสอบแบบละเอียด"
       className={cn("flex w-full items-center gap-2 rounded-xl border bg-card px-4 py-3 text-left transition-colors enabled:hover:bg-muted/40", className)}>
-      <span className={cn("grid min-w-0 flex-1 grid-cols-4 gap-2 sm:grid-cols-5", dim && "opacity-50")}>
-        {cells.map((c) => (
-          <span key={c.label} className={cn("min-w-0", c.wide && "hidden sm:block")}>
-            <span className="block truncate text-[11px] text-muted-foreground">{c.label}</span>
-            <span className={cn("block truncate text-base font-bold tabular-nums", r ? c.tone : "text-muted-foreground")}>{c.value}</span>
-          </span>
-        ))}
+      <span className={cn("min-w-0 flex-1", dim && "opacity-50")}>
+        {r && <Period bars={bars} startIndex={r.startIndex} asOf={asOf} />}
+        <span className="grid grid-cols-4 gap-2 sm:grid-cols-5">
+          {cells.map((c) => (
+            <span key={c.label} className={cn("min-w-0", c.wide && "hidden sm:block")}>
+              <span className="block truncate text-[11px] text-muted-foreground">{c.label}</span>
+              <span className={cn("block truncate text-base font-bold tabular-nums", r ? c.tone : "text-muted-foreground")}>{c.value}</span>
+            </span>
+          ))}
+        </span>
       </span>
       <CaretRight size={14} className="shrink-0 text-muted-foreground" />
     </button>

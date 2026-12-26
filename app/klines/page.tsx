@@ -897,7 +897,7 @@ export default function KlinesPage() {
             )}
           </section>
 
-          <StatsStrip result={result} dim={running || data.loading} onClick={showResults} />
+          <StatsStrip result={result} bars={bars} asOf={loadedAt} dim={running || data.loading} onClick={showResults} />
 
           <TryPanel
             def={def} params={params} config={config} interval={interval} paramsById={paramsById} htfBack={htfBack}

@@ -409,7 +409,7 @@ function Workspace({ apiKey, onRefused }: { apiKey: string; onRefused: (message:
             )}
           </section>
 
-          <StatsStrip result={result} dim={running || fx.loading} onClick={() => document.getElementById("fx-results")?.scrollIntoView({ behavior: "smooth", block: "start" })} />
+          <StatsStrip result={result} bars={bars} asOf={fx.info?.savedAt ?? null} dim={running || fx.loading} onClick={() => document.getElementById("fx-results")?.scrollIntoView({ behavior: "smooth", block: "start" })} />
 
           {/* Phones: the settings are a sheet; from `lg` up they are the column beside the chart */}
           <div className="space-y-2 lg:hidden">
