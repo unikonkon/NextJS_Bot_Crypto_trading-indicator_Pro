@@ -19,7 +19,7 @@ function barAt(klines: KlineData[], time: number): number {
   return lo;
 }
 
-/** One real trade on its candles: a triangle where it was opened, a ring where it was closed */
+/** One real trade on its candles, marked like on the price chart: band, triangle at the entry, dot at the exit */
 export function TradePicture({ klines, trade, label }: { klines: KlineData[]; trade: TradeSpan | null; label: string }) {
   if (!trade || !klines.length) {
     return <span className="block min-w-0 rounded-lg bg-muted/40 px-2 py-1.5 text-[11px] leading-tight text-muted-foreground">{label}<span className="grid h-14 place-items-center">ไม่มี</span></span>;
@@ -46,6 +46,7 @@ export function TradePicture({ klines, trade, label }: { klines: KlineData[]; tr
     <span className="block min-w-0 rounded-lg bg-muted/40 px-2 py-1.5">
       <span className="flex justify-between gap-1 text-[11px] leading-tight text-muted-foreground">{label}<b className={cn("tabular-nums", won ? "text-up" : "text-down")}>{shortPct(trade.pnlPct)}</b></span>
       <svg viewBox={`0 0 ${W} ${H}`} className="mt-1 block h-14 w-full" role="img" aria-label={`${label} ${shortPct(trade.pnlPct)}`}>
+        <rect x={ex} width={Math.max(1, qx - ex)} y="0" height={H} className={won ? "fill-up" : "fill-down"} opacity="0.1" />
         {candles.map((k, i) => {
           const cx = (i + 0.5) * step;
           const up = k.c >= k.o;
@@ -56,9 +57,8 @@ export function TradePicture({ klines, trade, label }: { klines: KlineData[]; tr
             </g>
           );
         })}
-        <line x1={ex} y1={ey} x2={qx} y2={qy} className={won ? "stroke-up" : "stroke-down"} strokeWidth="1.6" strokeDasharray="3 2" />
-        <path d={`M${ex - 4} ${ey - tip}L${ex} ${ey + tip}L${ex + 4} ${ey - tip}Z`} className="fill-foreground" />
-        <circle cx={qx} cy={qy} r="3.2" className="fill-background stroke-foreground" strokeWidth="1.8" />
+        <path d={`M${ex - 4} ${ey - tip}L${ex} ${ey + tip}L${ex + 4} ${ey - tip}Z`} className={cn("stroke-card [paint-order:stroke]", long ? "fill-primary" : "fill-warn")} strokeWidth="1.5" />
+        <circle cx={qx} cy={qy} r="3.4" className={cn("stroke-card [paint-order:stroke]", won ? "fill-up" : "fill-down")} strokeWidth="1.5" />
       </svg>
     </span>
   );

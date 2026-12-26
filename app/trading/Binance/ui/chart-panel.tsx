@@ -134,7 +134,7 @@ export function ChartPanel({ bot }: { bot: Bot }) {
               จุดเข้า-ออกของ Backtest
             </button>
             {showTrades ? (
-              <span><b className="text-emerald-500">▲ L</b> เข้า Long · <b className="text-red-500">▼ S</b> เข้า Short · ● ออก (% กำไร)</span>
+              <span><b className="text-primary">▲ Long</b> เข้าฝั่งขึ้น · <b className="text-warn">▼ Short</b> เข้าฝั่งลง · ● ออก (% กำไร) · แถบเขียว = กำไร แดง = ขาดทุน</span>
             ) : (
               <span>แสดงสัญญาณของ indicator แทน</span>
             )}

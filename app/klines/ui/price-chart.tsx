@@ -21,8 +21,10 @@ import {
 } from "lightweight-charts";
 import { ComputeCache, planRun } from "@/lib/engine/registry";
 import type { Bars, IndicatorDef, PanePlot, Params, PlotOutput, SeriesPlot, Trade } from "@/lib/engine/types";
-import { ArrowsVertical } from "@phosphor-icons/react";
+import { ArrowsVertical, Eye, EyeSlash } from "@phosphor-icons/react";
 import { CHART_LOCALE, fmtPrice } from "../lib/format";
+import { useLocalState } from "../lib/use-local-state";
+import { ENTRY_WORD, tradeColors, TradeMarks } from "./trade-marks";
 
 export interface ChartIndicator {
   def: IndicatorDef;
@@ -149,6 +151,9 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
+  const marksRef = useRef<TradeMarks | null>(null);
+  // One choice for every chart of the app
+  const [bands, setBands] = useLocalState("chart.tradeBands", true);
   const indicatorSeriesRef = useRef<ISeriesApi<SeriesType>[]>([]);
   const fittedBarsRef = useRef<Bars | string | null>(null);
   const focusLinesRef = useRef<IPriceLine[]>([]);
@@ -209,6 +214,8 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
     });
     chart.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
     markersRef.current = createSeriesMarkers(candle, []);
+    marksRef.current = new TradeMarks();
+    candle.attachPrimitive(marksRef.current);
 
     const renderLegend = (param?: MouseEventParams<Time>) => {
       const b = barsRef.current;
@@ -229,6 +236,7 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
       candleRef.current = null;
       volRef.current = null;
       markersRef.current = null;
+      marksRef.current = null;
       focusLinesRef.current = [];
       userLinesRef.current = [];
       indicatorSeriesRef.current = [];
@@ -363,36 +371,17 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
       candle.createPriceLine({ price: l.price, color: l.color, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: l.title }));
   }, [priceLines]);
 
-  // ─── Markers: trades (Long ▲ / Short ▼ / exits ●) or indicator markers ─
+  // ─── Trades (see TradeMarks), or the indicator's own markers ─
+  const drawTrades = showTrades && !!trades && trades.length > 0;
+  useEffect(() => {
+    marksRef.current?.set(drawTrades ? { trades, picked: focus?.trade ?? null, hideEndExit: !!hideEndExit, bands, dark } : null);
+  }, [drawTrades, trades, focus, hideEndExit, bands, dark, bars]);
+
   useEffect(() => {
     const api = markersRef.current;
     if (!api) return;
     const markers: SeriesMarker<Time>[] = [];
-    if (showTrades && trades && trades.length) {
-      const withText = trades.length <= 250;
-      const picked = focus?.trade;
-      for (const t of trades) {
-        const long = t.side === "long";
-        const on = t === picked;
-        markers.push({
-          time: toUTC(t.entryTime),
-          position: long ? "belowBar" : "aboveBar",
-          color: long ? UP : DOWN,
-          shape: long ? "arrowUp" : "arrowDown",
-          text: on ? (long ? "เข้า Long" : "เข้า Short") : long ? "L" : "S",
-          ...(on ? { size: 2 } : {}),
-        });
-        if (hideEndExit && t.exitReason === "end") continue;
-        markers.push({
-          time: toUTC(t.exitTime),
-          position: long ? "aboveBar" : "belowBar",
-          color: t.pnlPct >= 0 ? UP : DOWN,
-          shape: "circle",
-          text: withText || on ? `${on ? (t.exitReason === "end" ? "ถืออยู่ " : "ออก ") : ""}${t.pnlPct >= 0 ? "+" : ""}${t.pnlPct.toFixed(1)}%` : undefined,
-          ...(on ? { size: 2 } : {}),
-        });
-      }
-    } else {
+    if (!drawTrades) {
       for (const { plot } of plots) {
         for (const m of plot.markers ?? []) {
           if (m.index < 0 || m.index >= bars.length) continue;
@@ -407,7 +396,7 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
     }
     markers.sort((a, b) => (a.time as number) - (b.time as number));
     api.setMarkers(markers);
-  }, [trades, showTrades, plots, bars, focus, hideEndExit]);
+  }, [drawTrades, plots, bars]);
 
   // ─── Focus a trade picked in the history ──────────────────
   useEffect(() => {
@@ -421,9 +410,10 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
 
     const long = t.side === "long";
     const win = t.pnlPct >= 0;
+    const c = tradeColors(dark);
     focusLinesRef.current = [
-      candle.createPriceLine({ price: t.entryPrice, color: long ? UP : DOWN, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: long ? "เข้า L" : "เข้า S" }),
-      candle.createPriceLine({ price: t.exitPrice, color: win ? UP : DOWN, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: `${t.exitReason === "end" ? "ถืออยู่" : "ออก"} ${win ? "+" : ""}${t.pnlPct.toFixed(1)}%` }),
+      candle.createPriceLine({ price: t.entryPrice, color: long ? c.long : c.short, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: ENTRY_WORD[t.side] }),
+      candle.createPriceLine({ price: t.exitPrice, color: win ? c.up : c.down, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: `${t.exitReason === "end" ? "ถืออยู่" : "ออก"} ${win ? "+" : ""}${t.pnlPct.toFixed(1)}%` }),
     ];
 
     const token = fitKey ?? bars;
@@ -447,7 +437,7 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
     };
     apply();
     return () => cancelAnimationFrame(raf);
-  }, [focus, bars, compact, fitKey]);
+  }, [focus, bars, compact, fitKey, dark]);
 
   /** Fit the Y axis only: every pane's price scale back to auto-scale (the time range is left as it is) */
   const fitPriceAxis = () => {
@@ -472,10 +462,21 @@ export default function PriceChart({ bars, indicators, trades, showTrades, compa
       >
         <ArrowsVertical size={12} weight="bold" /> พอดี
       </button>
-      <div
-        ref={legendRef}
-        className="pointer-events-none absolute left-2 right-20 top-1.5 z-10 flex flex-wrap gap-x-2 text-[10px] tabular-nums text-muted-foreground"
-      />
+      <div className="pointer-events-none absolute left-2 right-20 top-1.5 z-10 flex items-start gap-2">
+        <div ref={legendRef} className="flex min-w-0 flex-1 flex-wrap gap-x-2 text-[10px] tabular-nums text-muted-foreground" />
+        {drawTrades && (
+          <button
+            type="button"
+            onClick={() => setBands((v) => !v)}
+            aria-pressed={bands}
+            aria-label="แถบสีกำไรขาดทุนบนกราฟ"
+            title={bands ? "ซ่อนแถบสีพื้นหลังของเทรด" : "แสดงแถบสีพื้นหลังของเทรด (เขียว = กำไร แดง = ขาดทุน)"}
+            className="pointer-events-auto relative flex h-6 shrink-0 items-center gap-1 border bg-background/90 px-1.5 text-[10px] font-medium text-muted-foreground shadow-sm backdrop-blur transition-colors after:absolute after:-inset-2.5 hover:border-primary hover:text-foreground aria-pressed:text-foreground"
+          >
+            {bands ? <Eye size={12} weight="bold" /> : <EyeSlash size={12} weight="bold" />} แถบสี
+          </button>
+        )}
+      </div>
     </div>
   );
 }
