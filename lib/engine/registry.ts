@@ -1,3 +1,4 @@
+import type { KlineData } from "@/lib/types/kline";
 import { INDICATORS } from "./indicators";
 import { btcGate } from "./btc";
 import { htfTrend, normalizeHtf, type HtfTrend } from "./htf";
@@ -139,6 +140,11 @@ export class ComputeCache {
     this.btc = sets.btc?.length ? sets.btc : null;
     this.trends.clear();
     this.gate = null;
+  }
+
+  /** Rows of the filters' candles, as they were set */
+  extraKlines(): ExtraSets<KlineData[]> {
+    return { ...Object.fromEntries([...this.htf].map(([k, b]) => [k, b.klines])), ...(this.btc ? { btc: this.btc.klines } : {}) };
   }
 
   /** BTC filter state per chart bar. Throws when its candles have not been loaded. */

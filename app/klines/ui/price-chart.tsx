@@ -22,7 +22,7 @@ import {
 import { ComputeCache, planRun } from "@/lib/engine/registry";
 import type { Bars, IndicatorDef, PanePlot, Params, PlotOutput, SeriesPlot, Trade } from "@/lib/engine/types";
 import { ArrowsVertical } from "@phosphor-icons/react";
-import { fmtPrice } from "../lib/format";
+import { CHART_LOCALE, fmtPrice } from "../lib/format";
 
 export interface ChartIndicator {
   def: IndicatorDef;
@@ -83,6 +83,7 @@ function themeOptions(dark: boolean) {
   const cross = dark ? "rgba(255,255,255,0.25)" : "rgba(0,0,0,0.25)";
   const border = dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.1)";
   return {
+    localization: { locale: CHART_LOCALE },
     layout: {
       background: { color: "transparent" },
       textColor: dark ? "#a6a6a6" : "#615a50",

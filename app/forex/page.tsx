@@ -32,7 +32,7 @@ import type { FxUsage } from "@/lib/forex/twelve";
 import type { FxDayUsage } from "@/lib/forex/usage";
 import { makePreset } from "@/lib/trading/presets";
 import type { Interval } from "@/lib/types/kline";
-import { fmtDate, fmtPct, toneClass } from "@/app/klines/lib/format";
+import { fmtDate, fmtDay, fmtPct, toneClass } from "@/app/klines/lib/format";
 import { useLocalState } from "@/app/klines/lib/use-local-state";
 import { useMediaQuery } from "@/app/klines/lib/use-media";
 import PriceChart, { type ChartIndicator } from "@/app/klines/ui/price-chart";
@@ -55,8 +55,6 @@ let pool: BacktestPool | null = null;
 const fxPool = () => (pool ??= new BacktestPool());
 
 const EMPTY_BARS: Bars = toBars([]);
-/** "14 Dec 25" */
-const fmtDay = (ms: number) => new Date(ms).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "2-digit" });
 const FX_DEFAULT_CONFIG: BacktestConfig = { ...DEFAULT_CONFIG, feesPct: 0, slippagePct: 0 };
 
 /** Everything one backtest run depends on — a new object whenever any of it changes */

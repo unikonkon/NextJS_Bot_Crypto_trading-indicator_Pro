@@ -12,6 +12,7 @@ import { detectTfMinutes, getIndicator, htfApplies, htfIndicator, htfIndicatorWa
 import { HTF_CHOICES, htfTrend, normalizeHtf } from "@/lib/engine/htf";
 import { getPool, AbortedError } from "@/lib/engine/worker/pool";
 import { costText } from "@/lib/engine/labels";
+import type { Ahead } from "@/lib/engine/ahead";
 import { BTC_FILTER, DEFAULT_CONFIG, HTF_LABELS, type BacktestConfig, type BacktestResult, type Bars, type ExtraSets, type HtfInterval, type Trade, type TradeMode, type PanePlot, type Params } from "@/lib/engine/types";
 import { BTC_WARM_DAYS, btcGate } from "@/lib/engine/btc";
 import { useKlineData } from "./lib/use-kline-data";
@@ -276,6 +277,9 @@ export default function KlinesPage() {
       }]
     : []), [trend, htfLabel]);
 
+  /** The data runs up to the present — the strategy's last state is the signal right now */
+  const liveData = !data.stale && (isLatest || (data.source?.kind === "range" && !!data.source.toNow));
+
   // ─── Single backtest (auto-runs on the worker pool, debounced) ──
   const [single, setSingle] = useState<{ bars: Bars; dataId: number; result: BacktestResult } | null>(null);
   /** Everything one run depends on — a new object whenever any of it changes */
@@ -324,6 +328,24 @@ export default function KlinesPage() {
     }, 180);
     return () => { clearTimeout(t); ctrl.abort(); };
   }, [job, htfReady]);
+
+  // ─── What comes next: the price and the likely date of the next signal, once the test itself is on screen ──
+  const [next, setNext] = useState<{ job: typeof job; value: Ahead | null } | null>(null);
+  const loadedAt = data.loadedAt?.getTime() ?? null;
+  const isBtc = (csvSymbol ?? symbol) === BTC_FILTER.symbol;
+  const settledOk = settled?.job === job && settled.error === null;
+  useEffect(() => {
+    if (!settledOk || !liveData || loadedAt === null) return;
+    const ctrl = new AbortController();
+    getPool()
+      .run({ indicatorId: job.def.id, params: job.params, config: job.config, full: false, evalBars: job.evalBars, ahead: { now: loadedAt, isBtc } }, ctrl.signal)
+      .then((r) => { if (!ctrl.signal.aborted) setNext({ job, value: r.ahead ?? null }); })
+      .catch((err) => { if (!(err instanceof AbortedError) && !ctrl.signal.aborted) setNext({ job, value: null }); });
+    return () => ctrl.abort();
+  }, [settledOk, liveData, loadedAt, isBtc, job]);
+  // Stays on screen while newer candles are worked out, not when the coin or the strategy is another one
+  const ahead = next && next.job.dataId === job.dataId && next.job.def === job.def && next.job.params === job.params && next.job.config === job.config
+    ? next.value : undefined;
 
   const waitingHtf = bars.length > 0 && !htfReady;
   const running = bars.length === 0 ? false : waitingHtf ? !(htfError ?? btcError) : settled?.job !== job;
@@ -636,8 +658,6 @@ export default function KlinesPage() {
   const lastClose = bars.length ? bars.close[bars.length - 1] : null;
   const changePct = bars.length > 1 ? ((bars.close[bars.length - 1] - bars.close[0]) / bars.close[0]) * 100 : null;
 
-  /** The data runs up to the present — the strategy's last state is the signal right now */
-  const liveData = !data.stale && (isLatest || (data.source?.kind === "range" && !!data.source.toNow));
   const busyText = data.loading ? "กำลังโหลดข้อมูล…" : data.updating ? "กำลังอัปเดตแท่งล่าสุด…" : running ? "กำลังทดสอบ…" : null;
   const canSend = !running && !runError && !data.loading;
 
@@ -761,7 +781,7 @@ export default function KlinesPage() {
           {/* Phones: the timeframes are the first row of the page (the header carries them from `lg` up) */}
           <IntervalBar interval={interval} otherInterval={otherInterval} onInterval={changeInterval} className="lg:hidden" />
 
-          <SignalBanner result={result} busy={busyText} error={data.loading ? null : runError} live={liveData} name={shownName} filter={htfStatus} btc={btcStatus} formingUntil={formingUntil} trades={tradeMode} />
+          <SignalBanner result={result} busy={busyText} error={data.loading ? null : runError} live={liveData} name={shownName} filter={htfStatus} btc={btcStatus} formingUntil={formingUntil} trades={tradeMode} ahead={{ value: ahead }} />
 
           <section ref={chartRef} className="scroll-mt-20 overflow-clip rounded-xl border bg-card">
             {/* Chart toolbar */}

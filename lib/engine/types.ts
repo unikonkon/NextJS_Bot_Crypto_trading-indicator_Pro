@@ -1,4 +1,5 @@
 import type { KlineData } from "@/lib/types/kline";
+import type { Ahead } from "./ahead";
 
 // ═══════════════════════════════════════════════════════════════
 // Bars — numeric OHLCV columns shared by every indicator
@@ -442,6 +443,8 @@ export interface BacktestSummary extends BacktestStats, RunInfo {
   onGrid?: Float32Array;
   /** `RunJob.ends`: the trade that made the most and the one that lost the most (null = none was won / lost) */
   ends?: TradeEnds;
+  /** `RunJob.ahead`: the next move of the strategy (null = cannot be worked out on these bars) */
+  ahead?: Ahead | null;
 }
 
 /** One trade, as little as a picture of it needs */

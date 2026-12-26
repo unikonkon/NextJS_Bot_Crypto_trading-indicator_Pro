@@ -21,15 +21,18 @@ export function fmtNum(n: number, dec = 2): string {
   return n.toFixed(dec);
 }
 
+const MONTHS_TH = ["ม.ค.", "ก.พ.", "มี.ค.", "เม.ย.", "พ.ค.", "มิ.ย.", "ก.ค.", "ส.ค.", "ก.ย.", "ต.ค.", "พ.ย.", "ธ.ค."];
+
+/** For the charts' own date labels: Thai months, but the same A.D. years as the rest of the app (plain "th-TH" writes พ.ศ.) */
+export const CHART_LOCALE = "th-TH-u-ca-gregory";
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** Local time: "12 มี.ค., 07:00", with the year "12 มี.ค. 24, 07:00" */
 export function fmtDate(ts: number, withYear = false): string {
-  return new Date(ts).toLocaleString("en-GB", {
-    ...(withYear ? { year: "2-digit" } : {}),
-    month: "short",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  const d = new Date(ts);
+  const day = withYear ? fmtDay(ts) : `${two(d.getDate())} ${MONTHS_TH[d.getMonth()]}`;
+  return `${day}, ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
 /** Length of a time span: "45 วัน", "1.5 ปี" */
@@ -45,9 +48,10 @@ export function fmtBytes(n: number): string {
   return `${Math.max(1, Math.round(n / 1e3))} KB`;
 }
 
-/** Day only: "12 Mar 24" */
+/** Day only: "12 มี.ค. 24" */
 export function fmtDay(ts: number): string {
-  return new Date(ts).toLocaleDateString("en-GB", { year: "2-digit", month: "short", day: "2-digit" });
+  const d = new Date(ts);
+  return `${two(d.getDate())} ${MONTHS_TH[d.getMonth()]} ${two(d.getFullYear() % 100)}`;
 }
 
 export function toneClass(v: number): string {

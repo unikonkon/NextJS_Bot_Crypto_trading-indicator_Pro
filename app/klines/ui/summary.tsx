@@ -3,8 +3,10 @@
 import { CaretRight, CircleNotch, Clock, CurrencyBtc, Funnel, HourglassMedium, TrendDown, TrendUp, Warning } from "@phosphor-icons/react";
 import { cn } from "@/lib/utils";
 import { isRuined } from "@/lib/engine/backtest";
+import type { Ahead } from "@/lib/engine/ahead";
 import type { BacktestResult, TradeMode } from "@/lib/engine/types";
 import { fmtDate, fmtDay, fmtPct, fmtPrice, toneClass } from "../lib/format";
+import { AheadRows } from "./ahead-rows";
 import type { HtfStatus } from "./strategy-panel";
 
 /** Two decimals read fine up to ±99.99% — beyond that one is enough and keeps the cell narrow */
@@ -17,13 +19,14 @@ export function allowed(state: 1 | -1, mode: TradeMode | undefined): string {
   return state === 1 ? "เปิดได้เฉพาะ Long" : "เปิดได้เฉพาะ Short";
 }
 
-/** The strategy's big-trend filter and the side it allows at the last bar — second row of the banner */
-function FilterRow({ filter, trades }: { filter: HtfStatus; trades?: TradeMode }) {
+/** The strategy's big-trend filter and the side it allows at the last bar (`brief`: the rows above say what it allows) */
+function FilterRow({ filter, trades, brief }: { filter: HtfStatus; trades?: TradeMode; brief: boolean }) {
+  const allows = (s: 1 | -1) => (brief ? "" : ` · ${allowed(s, trades)}`);
   const state = !filter.applies ? <span className="text-warn">ไม่มีผลกับกราฟ {filter.chartTf} · ใช้ได้เมื่อ timeframe ต่ำกว่าตัวกรอง</span>
     : filter.error ? <span className="text-down">โหลดข้อมูลตัวกรองไม่สำเร็จ</span>
     : filter.loading || filter.state === null ? <span className="animate-pulse text-muted-foreground">กำลังโหลด…</span>
-    : filter.state === 1 ? <b className="inline-flex items-center gap-1 text-up"><TrendUp size={13} weight="bold" /> ขาขึ้น · {allowed(1, trades)}</b>
-    : filter.state === -1 ? <b className="inline-flex items-center gap-1 text-down"><TrendDown size={13} weight="bold" /> ขาลง · {allowed(-1, trades)}</b>
+    : filter.state === 1 ? <b className="inline-flex items-center gap-1 text-up"><TrendUp size={13} weight="bold" /> ขาขึ้น{allows(1)}</b>
+    : filter.state === -1 ? <b className="inline-flex items-center gap-1 text-down"><TrendDown size={13} weight="bold" /> ขาลง{allows(-1)}</b>
     : <b className="text-muted-foreground">ยังไม่ทราบทิศ · ไม่เปิดไม้</b>;
   const known = filter.applies && !filter.error && !filter.loading && !!filter.state;
   return (
@@ -48,15 +51,16 @@ export interface BtcStatus {
 }
 
 /** The "look at BTC too" filter: one row under the big-trend filter */
-function BtcRow({ btc, trades }: { btc: BtcStatus; trades?: TradeMode }) {
+function BtcRow({ btc, trades, brief }: { btc: BtcStatus; trades?: TradeMode; brief: boolean }) {
+  const allows = (s: 1 | -1) => (brief ? "" : ` · ${allowed(s, trades)}`);
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-inherit px-4 py-2 text-[10px]">
       <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground"><CurrencyBtc size={13} className="shrink-0" /><span className="font-medium text-foreground">ดู BTC ด้วย</span></span>
       <span className="ml-auto">
         {btc.error ? <span className="text-down">โหลดข้อมูล BTC ไม่สำเร็จ</span>
           : btc.loading || btc.state === null ? <span className="animate-pulse text-muted-foreground">กำลังโหลด…</span>
-          : btc.state === 1 ? <b className="text-up">BTC เหนือค่าเฉลี่ย 200 วัน · {allowed(1, trades)}</b>
-          : btc.state === -1 ? <b className="text-down">BTC ใต้ค่าเฉลี่ย 200 วัน · {allowed(-1, trades)}</b>
+          : btc.state === 1 ? <b className="text-up">BTC เหนือค่าเฉลี่ย 200 วัน{allows(1)}</b>
+          : btc.state === -1 ? <b className="text-down">BTC ใต้ค่าเฉลี่ย 200 วัน{allows(-1)}</b>
           : <b className="text-muted-foreground">ยังไม่ทราบทิศ · ไม่เปิดไม้</b>}
       </span>
     </div>
@@ -80,7 +84,7 @@ function unsettled(r: BacktestResult | null, forming: boolean): "signal" | "bar"
  * `live`: the data runs up to now, so this is the current signal; otherwise it is the state at the end of the data.
  * `filter`: the higher-timeframe trend filter of the strategy, when one is set — shown as a second row.
  */
-export function SignalBanner({ result, busy, error, live, name, filter, btc, formingUntil = null, trades, className }: {
+export function SignalBanner({ result, busy, error, live, name, filter, btc, formingUntil = null, trades, ahead, className }: {
   result: BacktestResult | null;
   /** "กำลังโหลดข้อมูล…" / "กำลังทดสอบ…" while working */
   busy: string | null;
@@ -94,6 +98,8 @@ export function SignalBanner({ result, busy, error, live, name, filter, btc, for
   formingUntil?: number | null;
   /** Sides the strategy trades — a filter that allows only the other side means "wait", not "Short" */
   trades?: TradeMode;
+  /** The next move of the strategy (undefined = being worked out, null = cannot be). Leave out = not shown */
+  ahead?: { value: Ahead | null | undefined } | null;
   className?: string;
 }) {
   const side = result?.openSide ?? null;
@@ -102,6 +108,8 @@ export function SignalBanner({ result, busy, error, live, name, filter, btc, for
   const open = side && last?.exitReason === "end" ? last : null;
   const ruined = !!result && isRuined(result);
   const settling = unsettled(result, live && formingUntil !== null && !ruined);
+  const next = live && result && !ruined && ahead ? ahead : null;
+  const against = (d: 1 | -1) => (btc?.state === -d ? "btc" as const : filter?.enabled && filter.applies && filter.state === -d ? "trend" as const : null);
   const tone = side === "long" ? "up" : side === "short" ? "down" : "flat";
 
   const title = error && !result ? "ยังทดสอบไม่ได้"
@@ -139,16 +147,18 @@ export function SignalBanner({ result, busy, error, live, name, filter, btc, for
           )}
         </p>
         {detail && <p className={cn("text-xs tabular-nums", error && !result ? "text-warn" : "text-muted-foreground")}>{detail}</p>}
-        {settling === "signal" ? (
+        {settling === "signal" && !next?.value ? (
           <p className="mt-0.5 text-xs leading-snug text-warn">สัญญาณนี้เพิ่งเกิดบนแท่งที่ยังไม่ปิด อาจหายไปได้จนกว่าแท่งจะปิด {fmtDate(formingUntil!)}</p>
-        ) : settling === "bar" ? (
+        ) : settling === "bar" && !next ? (
           <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">แท่งล่าสุดยังไม่ปิด ผลขยับได้จนถึง {fmtDate(formingUntil!)}</p>
         ) : null}
       </div>
       {open && <span className={cn("shrink-0 text-lg font-bold tabular-nums", toneClass(open.pnlPct))}>{fmtPct(open.pnlPct, 1)}</span>}
     </div>
-    {filter?.enabled && <FilterRow filter={filter} trades={trades} />}
-    {btc && <BtcRow btc={btc} trades={trades} />}
+    {next && <AheadRows ahead={next.value} trades={trades} blocked={{ up: against(1), down: against(-1) }} closing={formingUntil}
+      only={settling === "signal" && next.value ? (side === "long" || (!side && next.value.held === "short") ? "up" : "down") : null} />}
+    {filter?.enabled && <FilterRow filter={filter} trades={trades} brief={!!next?.value} />}
+    {btc && <BtcRow btc={btc} trades={trades} brief={!!next?.value} />}
     </div>
   );
 }

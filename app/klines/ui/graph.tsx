@@ -15,6 +15,7 @@ import {
 import type { KlineData } from "@/lib/types/kline";
 import type { AllIndicators } from "@/lib/indicators";
 import type { BacktestResult, StrategyId } from "@/lib/backtest";
+import { CHART_LOCALE } from "../lib/format";
 
 // ─── Props ──────────────────────────────────────────────────────
 export interface KlineGraphProps {
@@ -173,6 +174,7 @@ export default function KlineGraph({ klines, indicators, btResult, strategyId }:
     const textColor = isDark ? "#9ca3af" : "#6b7280";
 
     const chartOptions = {
+      localization: { locale: CHART_LOCALE },
       layout: {
         background: { color: "transparent" },
         textColor,
